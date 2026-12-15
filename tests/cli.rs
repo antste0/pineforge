@@ -308,3 +308,137 @@ fn no_soft_limits_the_output_to_the_palette() {
     // every palette has 15 colors
     assert!(colors.len() <= 15, "{} colors", colors.len());
 }
+
+#[test]
+fn bulk_processes_every_image_in_directory() {
+    let dir = temp_dir("bulk");
+    gradient(false).save(dir.join("a.png")).unwrap();
+    image::DynamicImage::ImageRgba8(gradient(false))
+        .to_rgb8()
+        .save(dir.join("b.jpg"))
+        .unwrap();
+    std::fs::write(dir.join("notes.txt"), "not an image").unwrap();
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    gradient(false).save(dir.join("sub/c.png")).unwrap();
+
+    run(&["-b".as_ref(), "-i".as_ref(), dir.as_os_str()]);
+
+    for name in ["a_rosepine.png", "b_rosepine.jpg"] {
+        let out = image::open(dir.join(name)).unwrap();
+        assert_eq!((out.width(), out.height()), (20, 10), "{name}");
+    }
+    // bulk does not recurse
+    assert!(!dir.join("sub/c_rosepine.png").exists());
+}
+
+#[test]
+fn bulk_matches_single_file_runs() {
+    let dir = temp_dir("bulk_matches_single");
+    let input = dir.join("in");
+    std::fs::create_dir_all(&input).unwrap();
+    gradient(true).save(input.join("a.png")).unwrap();
+
+    run(&["-b".as_ref(), "-i".as_ref(), input.as_os_str()]);
+    let single = dir.join("single.png");
+    run(&[
+        "-i".as_ref(),
+        input.join("a.png").as_os_str(),
+        "-o".as_ref(),
+        single.as_os_str(),
+    ]);
+
+    assert_eq!(
+        image::open(input.join("a_rosepine.png"))
+            .unwrap()
+            .to_rgba8(),
+        image::open(&single).unwrap().to_rgba8()
+    );
+}
+
+#[test]
+fn bulk_with_output_directory() {
+    let dir = temp_dir("bulk_output_dir");
+    let input = dir.join("in");
+    let out = dir.join("out");
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::create_dir_all(&out).unwrap();
+    gradient(false).save(input.join("a.png")).unwrap();
+    gradient(false).save(input.join("b.png")).unwrap();
+
+    // no trailing slash, with --bulk --output is a directory anyway
+    run(&[
+        "-b".as_ref(),
+        "-i".as_ref(),
+        input.as_os_str(),
+        "-o".as_ref(),
+        out.as_os_str(),
+    ]);
+
+    for name in ["a_rosepine.png", "b_rosepine.png"] {
+        assert!(out.join(name).exists(), "missing out/{name}");
+        assert!(!input.join(name).exists(), "{name} written next to input");
+    }
+}
+
+#[test]
+fn bulk_with_all() {
+    let dir = temp_dir("bulk_all");
+    gradient(false).save(dir.join("a.png")).unwrap();
+    gradient(false).save(dir.join("b.png")).unwrap();
+
+    run(&[
+        "-b".as_ref(),
+        "-i".as_ref(),
+        dir.as_os_str(),
+        "--all".as_ref(),
+    ]);
+
+    for stem in ["a", "b"] {
+        for suffix in ["main", "moon", "dawn"] {
+            let name = format!("{stem}_rosepine_{suffix}.png");
+            assert!(dir.join(&name).exists(), "missing {name}");
+        }
+    }
+}
+
+#[test]
+fn bulk_missing_input_directory_fails() {
+    let dir = temp_dir("bulk_missing_input");
+    let out = Command::new(env!("CARGO_BIN_EXE_pineforge"))
+        .args(["-b".as_ref(), "-i".as_ref(), dir.join("nope").as_os_str()])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("failed to read"));
+}
+
+#[test]
+fn bulk_skips_already_processed_files() {
+    // --all names its outputs differently, so both naming schemes are checked
+    for (name, extra) in [("bulk_rerun", None), ("bulk_rerun_all", Some("--all"))] {
+        let dir = temp_dir(name);
+        gradient(false).save(dir.join("a.png")).unwrap();
+        let mut args = vec!["-b".as_ref(), "-i".as_ref(), dir.as_os_str()];
+        args.extend(extra.map(std::ffi::OsStr::new));
+        let listing = || {
+            let mut names: Vec<_> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            names.sort();
+            names
+        };
+
+        run(&args);
+        let first = listing();
+        // a second run must not treat the outputs of the first one as new inputs
+        let out = String::from_utf8_lossy(&run(&args).stdout).into_owned();
+        assert_eq!(listing(), first, "{args:?}");
+        // every output of the first run is reported, the original is not
+        for name in first.iter().filter(|n| *n != "a.png") {
+            let line = format!("Skipping {}", dir.join(name).display());
+            assert!(out.contains(&line), "missing `{line}`:\n{out}");
+        }
+        assert_eq!(out.matches("Skipping").count(), first.len() - 1, "{out}");
+    }
+}

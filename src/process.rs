@@ -14,6 +14,15 @@ pub enum Method {
     Soft { softness: f32, mix: Mix },
 }
 
+// The only place that decides output names, bulk recognises earlier outputs by the same rule
+// None is a single palette run, which doesn't say which palette it used
+pub fn output_suffix(variant: Option<Palette>) -> String {
+    match variant {
+        None => "_rosepine".into(),
+        Some(p) => format!("_rosepine_{}", p.suffix()),
+    }
+}
+
 pub fn process_single_palette(
     img: &DynamicImage,
     method: Method,
@@ -53,8 +62,10 @@ pub fn process_all(img: &DynamicImage, method: Method, output: &Path) {
     std::thread::scope(|s| {
         for variant in Palette::ALL {
             s.spawn(move || {
-                let path = output
-                    .with_file_name(format!("{stem}_rosepine_{}.{extension}", variant.suffix()));
+                let path = output.with_file_name(format!(
+                    "{stem}{}.{extension}",
+                    output_suffix(Some(variant))
+                ));
                 process_single_palette(img, method, &variant.entries(), &path);
             });
         }

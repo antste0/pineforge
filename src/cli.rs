@@ -5,7 +5,7 @@ use clap::{ArgAction, Parser};
 
 use crate::filter::Mix;
 use crate::palette::Palette;
-use crate::process::Method;
+use crate::process::{Method, output_suffix};
 
 #[derive(Parser, Debug)]
 #[command(version, about = "Transform any image to fit the Rose Pine palette")]
@@ -93,7 +93,10 @@ impl Args {
             .and_then(|s| s.to_str())
             .unwrap_or("output");
         let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("png");
-        self.place(input, format!("{stem}_rosepine.{ext}").as_ref())
+        self.place(
+            input,
+            format!("{stem}{}.{ext}", output_suffix(None)).as_ref(),
+        )
     }
 
     // Name for --all to build on, without _rosepine so the variant names don't get it twice
