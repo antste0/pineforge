@@ -1,4 +1,5 @@
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 use clap::{ArgAction, Parser};
 
@@ -12,7 +13,8 @@ pub struct Args {
     #[arg(short, long, value_name = "file")]
     pub input: PathBuf,
 
-    #[arg(short, long, value_name = "file")]
+    /// Output file, or a directory to write into (an existing one or a path ending with /, always a directory with --bulk)
+    #[arg(short, long, value_name = "path")]
     pub output: Option<PathBuf>,
 
     /// Palette variant to map colors to
@@ -43,6 +45,10 @@ pub struct Args {
     /// Keep the original brightness, only hue and saturation change
     #[arg(long, conflicts_with_all = ["soft", "dither"])]
     pub keep_lightness: bool,
+
+    /// Transform the entire directory in one go
+    #[arg(short, long)]
+    pub bulk: bool,
 }
 
 fn parse_strength(s: &str) -> Result<f32, String> {
@@ -80,27 +86,36 @@ impl Args {
         }
     }
 
-    // Uses --output if given, otherwise writes next to the input as `<name>_rosepine.<ext>`
-    pub fn output_path(&self) -> PathBuf {
-        if let Some(o) = &self.output {
-            return o.clone();
-        }
-        let stem = self
-            .input
+    // The input comes as a parameter because in bulk mode it is a file from the directory, not --input
+    pub fn output_path(&self, input: &Path) -> PathBuf {
+        let stem = input
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("output");
-        let ext = self
-            .input
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("png");
-        self.input.with_file_name(format!("{stem}_rosepine.{ext}"))
+        let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("png");
+        self.place(input, format!("{stem}_rosepine.{ext}").as_ref())
     }
 
     // Name for --all to build on, without _rosepine so the variant names don't get it twice
-    pub fn base_path(&self) -> PathBuf {
-        self.output.clone().unwrap_or_else(|| self.input.clone())
+    pub fn base_path(&self, input: &Path) -> PathBuf {
+        self.place(input, input.file_name().unwrap_or_default())
+    }
+
+    // An --output file wins over `name`, which is only used in the --output directory or next to the input
+    fn place(&self, input: &Path, name: &OsStr) -> PathBuf {
+        match (self.output_dir(), &self.output) {
+            (Some(dir), _) => dir.join(name),
+            (None, Some(file)) => file.clone(),
+            (None, None) => input.with_file_name(name),
+        }
+    }
+
+    // --output is always a directory in bulk mode, and for a single file when it looks like one
+    // A trailing slash counts so a missing directory is reported as such instead of being written as a file
+    pub fn output_dir(&self) -> Option<&Path> {
+        let o = self.output.as_deref()?;
+        let looks_like_dir = o.is_dir() || o.to_string_lossy().ends_with(['/', MAIN_SEPARATOR]);
+        (self.bulk || looks_like_dir).then_some(o)
     }
 }
 

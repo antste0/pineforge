@@ -193,6 +193,73 @@ fn all_with_output_uses_output_name() {
 }
 
 #[test]
+fn all_with_output_directory() {
+    let dir = temp_dir("all_with_output_dir");
+    let input = dir.join("in.png");
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    gradient(false).save(&input).unwrap();
+
+    run(&[
+        "-i".as_ref(),
+        input.as_os_str(),
+        "-o".as_ref(),
+        out.as_os_str(),
+        "--all".as_ref(),
+    ]);
+
+    for suffix in ["main", "moon", "dawn"] {
+        assert!(
+            out.join(format!("in_rosepine_{suffix}.png")).exists(),
+            "missing out/in_rosepine_{suffix}.png"
+        );
+    }
+}
+
+#[test]
+fn output_directory() {
+    let dir = temp_dir("output_dir");
+    let input = dir.join("in.png");
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    gradient(false).save(&input).unwrap();
+
+    run(&[
+        "-i".as_ref(),
+        input.as_os_str(),
+        "-o".as_ref(),
+        out.as_os_str(),
+    ]);
+
+    assert!(out.join("in_rosepine.png").exists());
+}
+
+#[test]
+fn missing_output_directory_fails() {
+    let dir = temp_dir("missing_output_dir");
+    let input = dir.join("in.png");
+    gradient(false).save(&input).unwrap();
+    let missing = dir.join("nope/");
+
+    // bulk takes the directory as input, the other modes the single file
+    for (input_arg, extra) in [
+        (input.as_os_str(), None),
+        (input.as_os_str(), Some("--all")),
+        (dir.as_os_str(), Some("-b")),
+    ] {
+        let mut args = vec!["-i".as_ref(), input_arg, "-o".as_ref(), missing.as_os_str()];
+        args.extend(extra.map(std::ffi::OsStr::new));
+        let out = Command::new(env!("CARGO_BIN_EXE_pineforge"))
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{args:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("does not exist"));
+    }
+    assert!(!dir.join("nope").exists());
+}
+
+#[test]
 fn all_with_palette_fails() {
     let dir = temp_dir("all_with_palette");
     let input = dir.join("in.png");

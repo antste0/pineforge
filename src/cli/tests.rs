@@ -21,7 +21,7 @@ fn error_kind(args: &[&str]) -> ErrorKind {
 fn output_path_next_to_input() {
     let args = parse(&["-i", "dir/sub/photo.jpg"]);
     assert_eq!(
-        args.output_path(),
+        args.output_path(&args.input),
         PathBuf::from("dir/sub/photo_rosepine.jpg")
     );
 }
@@ -29,7 +29,60 @@ fn output_path_next_to_input() {
 #[test]
 fn output_path_without_extension_falls_back_to_png() {
     let args = parse(&["-i", "photo"]);
-    assert_eq!(args.output_path(), PathBuf::from("photo_rosepine.png"));
+    assert_eq!(
+        args.output_path(&args.input),
+        PathBuf::from("photo_rosepine.png")
+    );
+}
+
+#[test]
+fn bulk_output_is_a_directory() {
+    let args = parse(&["-b", "-i", "in", "-o", "out"]);
+    let file = Path::new("in/photo.jpg");
+    assert_eq!(
+        args.output_path(file),
+        PathBuf::from("out/photo_rosepine.jpg")
+    );
+    // --all adds _rosepine_<variant> itself, so the base keeps the plain name
+    assert_eq!(args.base_path(file), PathBuf::from("out/photo.jpg"));
+}
+
+#[test]
+fn bulk_without_output_writes_next_to_files() {
+    let args = parse(&["-b", "-i", "in"]);
+    let file = Path::new("in/photo.jpg");
+    assert_eq!(
+        args.output_path(file),
+        PathBuf::from("in/photo_rosepine.jpg")
+    );
+    assert_eq!(args.base_path(file), PathBuf::from("in/photo.jpg"));
+}
+
+#[test]
+fn all_output_can_be_file_or_directory() {
+    let file = Path::new("in/photo.jpg");
+    let args = parse(&["-i", "in/photo.jpg", "--all", "-o", "out/name.png"]);
+    assert_eq!(args.base_path(file), PathBuf::from("out/name.png"));
+    assert_eq!(args.output_dir(), None);
+
+    // a directory that doesn't exist yet is recognised by the trailing slash
+    let args = parse(&["-i", "in/photo.jpg", "--all", "-o", "out/"]);
+    assert_eq!(args.base_path(file), PathBuf::from("out/photo.jpg"));
+    assert_eq!(args.output_dir(), Some(Path::new("out/")));
+}
+
+#[test]
+fn single_output_can_be_file_or_directory() {
+    let file = Path::new("in/photo.jpg");
+    let args = parse(&["-i", "in/photo.jpg", "-o", "out/name.png"]);
+    assert_eq!(args.output_path(file), PathBuf::from("out/name.png"));
+
+    let args = parse(&["-i", "in/photo.jpg", "-o", "out/"]);
+    assert_eq!(
+        args.output_path(file),
+        PathBuf::from("out/photo_rosepine.jpg")
+    );
+    assert_eq!(args.output_dir(), Some(Path::new("out/")));
 }
 
 #[test]
