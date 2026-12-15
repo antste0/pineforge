@@ -239,15 +239,22 @@ fn missing_output_directory_fails() {
     let dir = temp_dir("missing_output_dir");
     let input = dir.join("in.png");
     gradient(false).save(&input).unwrap();
+    let second = dir.join("second.png");
+    gradient(false).save(&second).unwrap();
     let missing = dir.join("nope/");
+    // several inputs make --output a directory even without the trailing slash
+    let bare = dir.join("nope");
 
-    // bulk takes the directory as input, the other modes the single file
-    for (input_arg, extra) in [
-        (input.as_os_str(), None),
-        (input.as_os_str(), Some("--all")),
-        (dir.as_os_str(), Some("-b")),
+    // a single file with and without --all, an input directory, and several files
+    for (inputs, output, extra) in [
+        (vec![input.as_os_str()], &missing, None),
+        (vec![input.as_os_str()], &missing, Some("--all")),
+        (vec![dir.as_os_str()], &missing, None),
+        (vec![input.as_os_str(), second.as_os_str()], &bare, None),
     ] {
-        let mut args = vec!["-i".as_ref(), input_arg, "-o".as_ref(), missing.as_os_str()];
+        let mut args = vec!["-i".as_ref()];
+        args.extend(inputs);
+        args.extend(["-o".as_ref(), output.as_os_str()]);
         args.extend(extra.map(std::ffi::OsStr::new));
         let out = Command::new(env!("CARGO_BIN_EXE_pineforge"))
             .args(&args)
@@ -256,6 +263,7 @@ fn missing_output_directory_fails() {
         assert!(!out.status.success(), "{args:?}");
         assert!(String::from_utf8_lossy(&out.stderr).contains("does not exist"));
     }
+    // checking the directory alone isn't enough, a file named nope would mean the output went there
     assert!(!dir.join("nope").exists());
 }
 
@@ -310,8 +318,8 @@ fn no_soft_limits_the_output_to_the_palette() {
 }
 
 #[test]
-fn bulk_processes_every_image_in_directory() {
-    let dir = temp_dir("bulk");
+fn directory_processes_every_image_in_it() {
+    let dir = temp_dir("dir");
     gradient(false).save(dir.join("a.png")).unwrap();
     image::DynamicImage::ImageRgba8(gradient(false))
         .to_rgb8()
@@ -321,24 +329,24 @@ fn bulk_processes_every_image_in_directory() {
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     gradient(false).save(dir.join("sub/c.png")).unwrap();
 
-    run(&["-b".as_ref(), "-i".as_ref(), dir.as_os_str()]);
+    run(&["-i".as_ref(), dir.as_os_str()]);
 
     for name in ["a_rosepine.png", "b_rosepine.jpg"] {
         let out = image::open(dir.join(name)).unwrap();
         assert_eq!((out.width(), out.height()), (20, 10), "{name}");
     }
-    // bulk does not recurse
+    // subdirectories are not entered
     assert!(!dir.join("sub/c_rosepine.png").exists());
 }
 
 #[test]
-fn bulk_matches_single_file_runs() {
-    let dir = temp_dir("bulk_matches_single");
+fn directory_matches_single_file_runs() {
+    let dir = temp_dir("dir_matches_single");
     let input = dir.join("in");
     std::fs::create_dir_all(&input).unwrap();
     gradient(true).save(input.join("a.png")).unwrap();
 
-    run(&["-b".as_ref(), "-i".as_ref(), input.as_os_str()]);
+    run(&["-i".as_ref(), input.as_os_str()]);
     let single = dir.join("single.png");
     run(&[
         "-i".as_ref(),
@@ -356,8 +364,8 @@ fn bulk_matches_single_file_runs() {
 }
 
 #[test]
-fn bulk_with_output_directory() {
-    let dir = temp_dir("bulk_output_dir");
+fn directory_with_output_directory() {
+    let dir = temp_dir("dir_output_dir");
     let input = dir.join("in");
     let out = dir.join("out");
     std::fs::create_dir_all(&input).unwrap();
@@ -365,9 +373,8 @@ fn bulk_with_output_directory() {
     gradient(false).save(input.join("a.png")).unwrap();
     gradient(false).save(input.join("b.png")).unwrap();
 
-    // no trailing slash, with --bulk --output is a directory anyway
+    // no trailing slash, with an input directory --output is a directory anyway
     run(&[
-        "-b".as_ref(),
         "-i".as_ref(),
         input.as_os_str(),
         "-o".as_ref(),
@@ -381,17 +388,12 @@ fn bulk_with_output_directory() {
 }
 
 #[test]
-fn bulk_with_all() {
-    let dir = temp_dir("bulk_all");
+fn directory_with_all() {
+    let dir = temp_dir("dir_all");
     gradient(false).save(dir.join("a.png")).unwrap();
     gradient(false).save(dir.join("b.png")).unwrap();
 
-    run(&[
-        "-b".as_ref(),
-        "-i".as_ref(),
-        dir.as_os_str(),
-        "--all".as_ref(),
-    ]);
+    run(&["-i".as_ref(), dir.as_os_str(), "--all".as_ref()]);
 
     for stem in ["a", "b"] {
         for suffix in ["main", "moon", "dawn"] {
@@ -402,23 +404,119 @@ fn bulk_with_all() {
 }
 
 #[test]
-fn bulk_missing_input_directory_fails() {
-    let dir = temp_dir("bulk_missing_input");
-    let out = Command::new(env!("CARGO_BIN_EXE_pineforge"))
-        .args(["-b".as_ref(), "-i".as_ref(), dir.join("nope").as_os_str()])
-        .output()
-        .unwrap();
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("failed to read"));
+fn several_inputs() {
+    let dir = temp_dir("several_inputs");
+    gradient(false).save(dir.join("a.png")).unwrap();
+    gradient(true).save(dir.join("b.png")).unwrap();
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+
+    let (a, b) = (dir.join("a.png"), dir.join("b.png"));
+    run(&["-i".as_ref(), a.as_os_str(), b.as_os_str()]);
+    // no trailing slash, with several inputs --output is a directory anyway
+    run(&[
+        "-i".as_ref(),
+        a.as_os_str(),
+        b.as_os_str(),
+        "-o".as_ref(),
+        out.as_os_str(),
+    ]);
+
+    for name in ["a_rosepine.png", "b_rosepine.png"] {
+        assert!(dir.join(name).exists(), "missing {name}");
+        assert!(out.join(name).exists(), "missing out/{name}");
+    }
 }
 
 #[test]
-fn bulk_skips_already_processed_files() {
+fn several_inputs_with_same_name_fail() {
+    let dir = temp_dir("several_inputs_collision");
+    let out = dir.join("out");
+    for sub in ["x", "y", "out"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    gradient(false).save(dir.join("x/a.png")).unwrap();
+    gradient(false).save(dir.join("y/a.png")).unwrap();
+
+    // as files and as input directories
+    for args in [
+        vec![
+            "-i".into(),
+            dir.join("x/a.png").into_os_string(),
+            dir.join("y/a.png").into_os_string(),
+        ],
+        vec![
+            "-i".into(),
+            dir.join("x").into_os_string(),
+            dir.join("y").into_os_string(),
+        ],
+    ] {
+        let out_run = Command::new(env!("CARGO_BIN_EXE_pineforge"))
+            .args(&args)
+            .args(["-o".as_ref(), out.as_os_str()])
+            .output()
+            .unwrap();
+        assert!(!out_run.status.success(), "{args:?}");
+        assert!(String::from_utf8_lossy(&out_run.stderr).contains("would both be written to"));
+        // nothing is written, not even the first file
+        assert!(!out.join("a_rosepine.png").exists(), "{args:?}");
+    }
+}
+
+#[test]
+fn directory_without_images_is_reported() {
+    let dir = temp_dir("dir_no_images");
+    let empty = dir.join("empty");
+    let done = dir.join("done");
+    std::fs::create_dir_all(&empty).unwrap();
+    std::fs::create_dir_all(&done).unwrap();
+    std::fs::write(empty.join("notes.txt"), "not an image").unwrap();
+    // only outputs of an earlier run, so nothing is left to transform either
+    gradient(false).save(done.join("a_rosepine.png")).unwrap();
+    gradient(false).save(dir.join("b.png")).unwrap();
+
+    // the other inputs still get transformed, a directory without images is not an error
+    let out = run(&[
+        "-i".as_ref(),
+        empty.as_os_str(),
+        done.as_os_str(),
+        dir.join("b.png").as_os_str(),
+    ]);
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for d in [&empty, &done] {
+        let line = format!("no images to transform in {}", d.display());
+        assert!(stderr.contains(&line), "missing `{line}`:\n{stderr}");
+    }
+    assert!(dir.join("b_rosepine.png").exists());
+}
+
+#[test]
+fn several_directories() {
+    let dir = temp_dir("dir_several");
+    for sub in ["x", "y"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    gradient(false).save(dir.join("x/a.png")).unwrap();
+    gradient(false).save(dir.join("y/b.png")).unwrap();
+
+    run(&[
+        "-i".as_ref(),
+        dir.join("x").as_os_str(),
+        dir.join("y").as_os_str(),
+    ]);
+
+    assert!(dir.join("x/a_rosepine.png").exists());
+    assert!(dir.join("y/b_rosepine.png").exists());
+}
+
+#[test]
+fn directory_skips_already_processed_files() {
     // --all names its outputs differently, so both naming schemes are checked
-    for (name, extra) in [("bulk_rerun", None), ("bulk_rerun_all", Some("--all"))] {
+    for (name, extra) in [("dir_rerun", None), ("dir_rerun_all", Some("--all"))] {
         let dir = temp_dir(name);
         gradient(false).save(dir.join("a.png")).unwrap();
-        let mut args = vec!["-b".as_ref(), "-i".as_ref(), dir.as_os_str()];
+        let mut args = vec!["-i".as_ref(), dir.as_os_str()];
         args.extend(extra.map(std::ffi::OsStr::new));
         let listing = || {
             let mut names: Vec<_> = std::fs::read_dir(&dir)

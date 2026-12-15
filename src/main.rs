@@ -26,14 +26,10 @@ fn main() {
         ));
     }
 
-    if args.bulk {
-        let files = bulk::get_files(&args.input)
-            .unwrap_or_else(|e| fail(&format!("failed to read {}: {e}", args.input.display())));
-        for entry in files {
-            transform_single(&args, &entry);
-        }
-    } else {
-        transform_single(&args, &args.input);
+    let files = bulk::collect(&args).unwrap_or_else(|e| fail(&e));
+
+    for file in &files {
+        transform_single(&args, file);
     }
 }
 
@@ -44,15 +40,11 @@ fn transform_single(args: &Args, input: &Path) {
         .unwrap_or_else(|e| fail(&format!("failed to decode {}: {e}", input.display())));
     println!("Processing {}", input.display());
 
+    let target = args.target(input);
     if args.all {
-        process::process_all(&img, args.method(), &args.base_path(input));
+        process::process_all(&img, args.method(), &target);
     } else {
-        process::process_single_palette(
-            &img,
-            args.method(),
-            &args.palette.entries(),
-            &args.output_path(input),
-        );
+        process::process_single_palette(&img, args.method(), &args.palette.entries(), &target);
     }
 }
 

@@ -10,10 +10,11 @@ use crate::process::{Method, output_suffix};
 #[derive(Parser, Debug)]
 #[command(version, about = "Transform any image to fit the Rose Pine palette")]
 pub struct Args {
-    #[arg(short, long, value_name = "file")]
-    pub input: PathBuf,
+    /// Images to transform, a directory stands for every image directly in it
+    #[arg(short, long, value_name = "file", num_args = 1.., required = true)]
+    pub input: Vec<PathBuf>,
 
-    /// Output file, or a directory to write into (an existing one or a path ending with /, always a directory with --bulk)
+    /// Output file, or a directory to write into (an existing one or a path ending with /, always a directory with several inputs or an input directory)
     #[arg(short, long, value_name = "path")]
     pub output: Option<PathBuf>,
 
@@ -45,10 +46,6 @@ pub struct Args {
     /// Keep the original brightness, only hue and saturation change
     #[arg(long, conflicts_with_all = ["soft", "dither"])]
     pub keep_lightness: bool,
-
-    /// Transform the entire directory in one go
-    #[arg(short, long)]
-    pub bulk: bool,
 }
 
 fn parse_strength(s: &str) -> Result<f32, String> {
@@ -86,7 +83,7 @@ impl Args {
         }
     }
 
-    // The input comes as a parameter because in bulk mode it is a file from the directory, not --input
+    // The input comes as a parameter because it can be a file from an input directory, not --input itself
     pub fn output_path(&self, input: &Path) -> PathBuf {
         let stem = input
             .file_stem()
@@ -113,12 +110,24 @@ impl Args {
         }
     }
 
-    // --output is always a directory in bulk mode, and for a single file when it looks like one
+    // Where the image will be written, or for --all the name the variant names are built from
+    pub fn target(&self, input: &Path) -> PathBuf {
+        if self.all {
+            self.base_path(input)
+        } else {
+            self.output_path(input)
+        }
+    }
+
+    // --output is always a directory with several inputs or an input directory, since they can't all be written to one file
+    // A directory counts even when it holds a single image, so the meaning of -o doesn't depend on its contents
+    // For a single file it is a directory when it looks like one
     // A trailing slash counts so a missing directory is reported as such instead of being written as a file
     pub fn output_dir(&self) -> Option<&Path> {
         let o = self.output.as_deref()?;
         let looks_like_dir = o.is_dir() || o.to_string_lossy().ends_with(['/', MAIN_SEPARATOR]);
-        (self.bulk || looks_like_dir).then_some(o)
+        let many = self.input.len() > 1 || self.input.iter().any(|p| p.is_dir());
+        (many || looks_like_dir).then_some(o)
     }
 }
 

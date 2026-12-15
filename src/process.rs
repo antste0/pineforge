@@ -14,7 +14,7 @@ pub enum Method {
     Soft { softness: f32, mix: Mix },
 }
 
-// The only place that decides output names, bulk recognises earlier outputs by the same rule
+// The only place that decides output names, input directories recognise earlier outputs by the same rule
 // None is a single palette run, which doesn't say which palette it used
 pub fn output_suffix(variant: Option<Palette>) -> String {
     match variant {

@@ -86,3 +86,61 @@ fn recognises_every_output_name() {
     }
     assert!(!processed(Path::new("photo.png")));
 }
+
+fn args(list: &[&std::ffi::OsStr]) -> Args {
+    use clap::Parser;
+    Args::try_parse_from(std::iter::once("pineforge".as_ref()).chain(list.iter().copied())).unwrap()
+}
+
+#[test]
+fn collect_expands_directories_and_keeps_files() {
+    let dir = temp_dir("collect_mixed");
+    fs::create_dir_all(dir.join("d")).unwrap();
+    fs::write(dir.join("d/a.png"), b"").unwrap();
+    // a file given directly is kept even when it looks like an earlier output
+    let file = dir.join("b_rosepine.png");
+    fs::write(&file, b"").unwrap();
+
+    let files = collect(&args(&[
+        "-i".as_ref(),
+        dir.join("d").as_os_str(),
+        file.as_os_str(),
+    ]))
+    .unwrap();
+    assert_eq!(files, [dir.join("d/a.png"), file]);
+}
+
+#[test]
+fn collect_reports_same_target() {
+    let dir = temp_dir("collect_collision");
+    for sub in ["x", "y"] {
+        fs::create_dir_all(dir.join(sub)).unwrap();
+        fs::write(dir.join(sub).join("a.png"), b"").unwrap();
+    }
+    let (x, y) = (dir.join("x"), dir.join("y"));
+
+    // next to their inputs the names don't meet
+    assert!(collect(&args(&["-i".as_ref(), x.as_os_str(), y.as_os_str()])).is_ok());
+
+    // in one --output directory they do, also with --all where the base names collide
+    for extra in [None, Some("--all")] {
+        let mut list = vec![
+            "-i".as_ref(),
+            x.as_os_str(),
+            y.as_os_str(),
+            "-o".as_ref(),
+            "out".as_ref(),
+        ];
+        list.extend(extra.map(std::ffi::OsStr::new));
+        let err = collect(&args(&list)).unwrap_err();
+        assert!(err.contains("would both be written to"), "{err}");
+    }
+}
+
+#[test]
+fn collect_keeps_missing_path() {
+    // a missing path isn't a directory, so it stays on the list for opening to fail on
+    let missing = temp_dir("collect_missing").join("nope");
+    let files = collect(&args(&["-i".as_ref(), missing.as_os_str()])).unwrap();
+    assert_eq!(files, [missing]);
+}

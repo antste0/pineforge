@@ -21,7 +21,7 @@ fn error_kind(args: &[&str]) -> ErrorKind {
 fn output_path_next_to_input() {
     let args = parse(&["-i", "dir/sub/photo.jpg"]);
     assert_eq!(
-        args.output_path(&args.input),
+        args.output_path(&args.input[0]),
         PathBuf::from("dir/sub/photo_rosepine.jpg")
     );
 }
@@ -30,32 +30,36 @@ fn output_path_next_to_input() {
 fn output_path_without_extension_falls_back_to_png() {
     let args = parse(&["-i", "photo"]);
     assert_eq!(
-        args.output_path(&args.input),
+        args.output_path(&args.input[0]),
         PathBuf::from("photo_rosepine.png")
     );
 }
 
+// Any directory that exists will do, the tests only need -i to point at one
+const DIR: &str = env!("CARGO_MANIFEST_DIR");
+
 #[test]
-fn bulk_output_is_a_directory() {
-    let args = parse(&["-b", "-i", "in", "-o", "out"]);
-    let file = Path::new("in/photo.jpg");
+fn input_directory_output_is_a_directory() {
+    let args = parse(&["-i", DIR, "-o", "out"]);
+    let file = Path::new(DIR).join("photo.jpg");
+    assert_eq!(args.output_dir(), Some(Path::new("out")));
     assert_eq!(
-        args.output_path(file),
+        args.output_path(&file),
         PathBuf::from("out/photo_rosepine.jpg")
     );
     // --all adds _rosepine_<variant> itself, so the base keeps the plain name
-    assert_eq!(args.base_path(file), PathBuf::from("out/photo.jpg"));
+    assert_eq!(args.base_path(&file), PathBuf::from("out/photo.jpg"));
 }
 
 #[test]
-fn bulk_without_output_writes_next_to_files() {
-    let args = parse(&["-b", "-i", "in"]);
-    let file = Path::new("in/photo.jpg");
+fn input_directory_without_output_writes_next_to_files() {
+    let args = parse(&["-i", DIR]);
+    let file = Path::new(DIR).join("photo.jpg");
     assert_eq!(
-        args.output_path(file),
-        PathBuf::from("in/photo_rosepine.jpg")
+        args.output_path(&file),
+        Path::new(DIR).join("photo_rosepine.jpg")
     );
-    assert_eq!(args.base_path(file), PathBuf::from("in/photo.jpg"));
+    assert_eq!(args.base_path(&file), file);
 }
 
 #[test]
@@ -83,6 +87,26 @@ fn single_output_can_be_file_or_directory() {
         PathBuf::from("out/photo_rosepine.jpg")
     );
     assert_eq!(args.output_dir(), Some(Path::new("out/")));
+}
+
+#[test]
+fn several_inputs() {
+    let expected = [PathBuf::from("a.png"), PathBuf::from("b.jpg")];
+    // after one -i until the next flag, and with -i repeated
+    assert_eq!(parse(&["-i", "a.png", "b.jpg", "--all"]).input, expected);
+    assert_eq!(parse(&["-i", "a.png", "-i", "b.jpg"]).input, expected);
+    assert_eq!(error_kind(&[]), ErrorKind::MissingRequiredArgument);
+}
+
+#[test]
+fn several_inputs_output_is_a_directory() {
+    // no trailing slash, it still can't be one file for both inputs
+    let args = parse(&["-i", "in/a.png", "in/b.png", "-o", "out"]);
+    assert_eq!(args.output_dir(), Some(Path::new("out")));
+    assert_eq!(
+        args.target(Path::new("in/b.png")),
+        PathBuf::from("out/b_rosepine.png")
+    );
 }
 
 #[test]
