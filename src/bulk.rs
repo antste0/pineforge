@@ -58,7 +58,6 @@ fn get_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
         if !path.is_file() || !readable(&path) {
             continue;
         }
-        // said out loud, an original that happens to have such a name would otherwise vanish without a trace
         if processed(&path) {
             println!("Skipping {} (output of an earlier run)", path.display());
         } else {
@@ -72,7 +71,7 @@ fn readable(path: &Path) -> bool {
     ImageFormat::from_path(path).is_ok_and(|f| f.reading_enabled())
 }
 
-// Without this a rerun would turn a_rosepine.png into a_rosepine_rosepine.png
+// Without this a rerun would process image again
 fn processed(path: &Path) -> bool {
     let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
         return false;

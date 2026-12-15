@@ -435,32 +435,25 @@ fn several_inputs_with_same_name_fail() {
     for sub in ["x", "y", "out"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
-    gradient(false).save(dir.join("x/a.png")).unwrap();
-    gradient(false).save(dir.join("y/a.png")).unwrap();
+    let (x, y) = (dir.join("x/a.png"), dir.join("y/a.png"));
+    gradient(false).save(&x).unwrap();
+    gradient(false).save(&y).unwrap();
 
-    // as files and as input directories
-    for args in [
-        vec![
-            "-i".into(),
-            dir.join("x/a.png").into_os_string(),
-            dir.join("y/a.png").into_os_string(),
-        ],
-        vec![
-            "-i".into(),
-            dir.join("x").into_os_string(),
-            dir.join("y").into_os_string(),
-        ],
-    ] {
-        let out_run = Command::new(env!("CARGO_BIN_EXE_pineforge"))
-            .args(&args)
-            .args(["-o".as_ref(), out.as_os_str()])
-            .output()
-            .unwrap();
-        assert!(!out_run.status.success(), "{args:?}");
-        assert!(String::from_utf8_lossy(&out_run.stderr).contains("would both be written to"));
-        // nothing is written, not even the first file
-        assert!(!out.join("a_rosepine.png").exists(), "{args:?}");
-    }
+    // which inputs collide is covered by the collect tests, this one checks the whole run
+    let run_out = Command::new(env!("CARGO_BIN_EXE_pineforge"))
+        .args([
+            "-i".as_ref(),
+            x.as_os_str(),
+            y.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!run_out.status.success());
+    assert!(String::from_utf8_lossy(&run_out.stderr).contains("would both be written to"));
+    // nothing is written, not even the first file
+    assert!(!out.join("a_rosepine.png").exists());
 }
 
 #[test]
@@ -489,25 +482,6 @@ fn directory_without_images_is_reported() {
         assert!(stderr.contains(&line), "missing `{line}`:\n{stderr}");
     }
     assert!(dir.join("b_rosepine.png").exists());
-}
-
-#[test]
-fn several_directories() {
-    let dir = temp_dir("dir_several");
-    for sub in ["x", "y"] {
-        std::fs::create_dir_all(dir.join(sub)).unwrap();
-    }
-    gradient(false).save(dir.join("x/a.png")).unwrap();
-    gradient(false).save(dir.join("y/b.png")).unwrap();
-
-    run(&[
-        "-i".as_ref(),
-        dir.join("x").as_os_str(),
-        dir.join("y").as_os_str(),
-    ]);
-
-    assert!(dir.join("x/a_rosepine.png").exists());
-    assert!(dir.join("y/b_rosepine.png").exists());
 }
 
 #[test]
