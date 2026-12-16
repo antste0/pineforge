@@ -43,7 +43,7 @@ fn keeps_only_readable_images() {
         fs::write(dir.join(name), b"").unwrap();
     }
 
-    let files = get_files(&dir).unwrap();
+    let files = get_files(&dir, false).unwrap();
     let found = names(&files);
     // names in a directory are unique, so the same count and every image present means the same set in any order
     assert_eq!(found.len(), images.len(), "{found:?}");
@@ -63,18 +63,44 @@ fn skips_subdirectories() {
     fs::write(dir.join("sub/inner.png"), b"").unwrap();
     fs::write(dir.join("top.png"), b"").unwrap();
 
-    assert_eq!(names(&get_files(&dir).unwrap()), ["top.png"]);
+    assert_eq!(names(&get_files(&dir, false).unwrap()), ["top.png"]);
+}
+
+#[test]
+fn collect_recursive_searches_subdirectories() {
+    let dir = temp_dir("recursive");
+    fs::create_dir_all(dir.join("sub/deeper")).unwrap();
+    fs::write(dir.join("top.png"), b"").unwrap();
+    fs::write(dir.join("sub/inner.png"), b"").unwrap();
+    fs::write(dir.join("sub/deeper/deep.jpg"), b"").unwrap();
+    // earlier outputs are skipped at every level, not only the top one
+    fs::write(dir.join("sub/inner_rosepine.png"), b"").unwrap();
+    // a link back to the top would never end if links were followed
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&dir, dir.join("sub/loop")).unwrap();
+
+    let mut found = collect(&args(&["-i".as_ref(), dir.as_os_str(), "-r".as_ref()])).unwrap();
+    // directory order isn't fixed, so compare sorted
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            dir.join("sub/deeper/deep.jpg"),
+            dir.join("sub/inner.png"),
+            dir.join("top.png"),
+        ]
+    );
 }
 
 #[test]
 fn empty_directory_gives_no_files() {
-    assert!(get_files(&temp_dir("empty")).unwrap().is_empty());
+    assert!(get_files(&temp_dir("empty"), false).unwrap().is_empty());
 }
 
 #[test]
 fn missing_directory_is_an_error() {
     let dir = temp_dir("missing").join("nope");
-    assert!(get_files(&dir).is_err());
+    assert!(get_files(&dir, false).is_err());
 }
 
 #[test]

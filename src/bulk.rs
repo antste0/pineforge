@@ -15,8 +15,8 @@ pub fn collect(args: &Args) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
     for path in &args.input {
         if path.is_dir() {
-            let found =
-                get_files(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+            let found = get_files(path, args.recursive)
+                .map_err(|e| format!("failed to read {}: {e}", path.display()))?;
             // a typo leading to the wrong directory would otherwise end in a silent success
             if found.is_empty() {
                 eprintln!("warning: no images to transform in {}", path.display());
@@ -50,11 +50,20 @@ fn check_collisions(args: &Args, files: &[PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
-// Returns decodable images in dir, other files, subdirectories and outputs of earlier runs are skipped
-fn get_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
+// Returns decodable images in dir, other files and outputs of earlier runs are skipped
+// Subdirectories are searched only when recursive, otherwise skipped
+fn get_files(dir: &Path, recursive: bool) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
+        let entry = entry?;
+        let path = entry.path();
+        // file_type doesn't follow links, so a link to a parent directory can't loop forever
+        if entry.file_type()?.is_dir() {
+            if recursive {
+                files.extend(get_files(&path, true)?);
+            }
+            continue;
+        }
         if !path.is_file() || !readable(&path) {
             continue;
         }

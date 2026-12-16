@@ -10,7 +10,7 @@ use crate::process::{Method, output_suffix};
 #[derive(Parser, Debug)]
 #[command(version, about = "Transform any image to fit the Rose Pine palette")]
 pub struct Args {
-    /// Images to transform, a directory stands for every image directly in it
+    /// Images to transform, a directory stands for every image directly in it (or below it with --recursive)
     #[arg(short, long, value_name = "file", num_args = 1.., required = true)]
     pub input: Vec<PathBuf>,
 
@@ -46,6 +46,10 @@ pub struct Args {
     /// Keep the original brightness, only hue and saturation change
     #[arg(long, conflicts_with_all = ["soft", "dither"])]
     pub keep_lightness: bool,
+
+    /// Recursively include subdirectories
+    #[arg(short, long)]
+    pub recursive: bool,
 }
 
 fn parse_strength(s: &str) -> Result<f32, String> {
