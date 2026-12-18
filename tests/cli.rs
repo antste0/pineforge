@@ -106,7 +106,8 @@ fn no_dither_maps_to_single_color() {
     let dir = temp_dir("no_dither");
     let input = dir.join("in.png");
     let output = dir.join("out.png");
-    // This gray lands on a color only Moon has, and tinting it gives something else, so a dropped flag shows up
+    // This gray maps to a color only Moon has, while tinting would give a different one
+    // So the output only matches when both --no-dither and -p m were applied
     image::RgbaImage::from_pixel(8, 8, image::Rgba([40, 40, 40, 255]))
         .save(&input)
         .unwrap();
@@ -487,7 +488,7 @@ fn directory_without_images_is_reported() {
     std::fs::create_dir_all(&empty).unwrap();
     std::fs::create_dir_all(&done).unwrap();
     std::fs::write(empty.join("notes.txt"), "not an image").unwrap();
-    // only outputs of an earlier run, so nothing is left to transform either
+    // like empty, done has nothing to transform, it only holds outputs of an earlier run
     gradient(false).save(done.join("a_rosepine.png")).unwrap();
     gradient(false).save(dir.join("b.png")).unwrap();
 

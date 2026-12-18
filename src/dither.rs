@@ -3,7 +3,7 @@ use crate::palette::PaletteEntry;
 
 // With only 15 colors, smooth gradients turn into flat bands
 // To hide that, each pixel's error (wanted color minus picked color) is passed to neighbors that haven't been processed yet
-// They lean the other way, so a small area averages out to the original color
+// Neighbors get pushed the opposite way, so a small area averages out to the original color
 pub fn dither(img: &mut image::RgbaImage, palette: &[PaletteEntry]) {
     let (w, h) = (img.width() as usize, img.height() as usize);
     // Neighboring dots blend in the eye by real brightness, so the error is tracked in linear RGB

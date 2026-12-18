@@ -12,7 +12,7 @@ fn parse(args: &[&str]) -> Args {
     try_parse(args).unwrap()
 }
 
-// Returns the kind, so a test can't pass because of an unrelated error like a misspelled flag
+// Returns the kind so a test can't pass because of an unrelated error like a misspelled flag
 fn error_kind(args: &[&str]) -> ErrorKind {
     try_parse(args).unwrap_err().kind()
 }

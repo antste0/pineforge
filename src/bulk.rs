@@ -10,7 +10,7 @@ use crate::palette::Palette;
 use crate::process::output_suffix;
 
 // Every file to transform, with input directories replaced by their images
-// Errors come back instead of exiting, so the checks can be unit tested
+// Errors come back instead of exiting so the checks can be unit tested
 pub fn collect(args: &Args) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
     for path in &args.input {
@@ -23,7 +23,7 @@ pub fn collect(args: &Args) -> Result<Vec<PathBuf>, String> {
             }
             files.extend(found);
         } else {
-            // a path that doesn't exist stays on the list, so it fails with the same error as an unreadable file
+            // a path that doesn't exist stays on the list so it fails with the same error as an unreadable file
             files.push(path.clone());
         }
     }

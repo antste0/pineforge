@@ -28,7 +28,8 @@ pub struct Args {
     pub soft: bool,
 
     /// Replace every pixel with a palette color without Floyd-Steinberg dithering, implies --no-soft (better for flat graphics, logos, pixel art)
-    // Only replacing pixels makes color bands, tinting has nothing for dithering to hide, so turning dithering off only makes sense together with --no-soft
+    // Only replacing pixels makes color bands, while tinting has nothing for dithering to hide
+    // So turning dithering off only makes sense together with --no-soft
     #[arg(long = "no-dither", action = ArgAction::SetFalse)]
     pub dither: bool,
 
@@ -142,7 +143,7 @@ impl Args {
     }
 
     // --output is always a directory with several inputs or an input directory, since they can't all be written to one file
-    // A directory counts even when it holds a single image, so the meaning of -o doesn't depend on its contents
+    // A directory counts even when it holds a single image so the meaning of -o doesn't depend on its contents
     // For a single file it is a directory when it looks like one
     // A trailing slash counts so a missing directory is reported as such instead of being written as a file
     pub fn output_dir(&self) -> Option<&Path> {

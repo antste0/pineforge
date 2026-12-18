@@ -45,7 +45,7 @@ fn keeps_only_readable_images() {
 
     let files = get_files(&dir, false).unwrap();
     let found = names(&files);
-    // names in a directory are unique, so the same count and every image present means the same set in any order
+    // names in a directory are unique, so equal counts plus every image found means the sets are equal
     assert_eq!(found.len(), images.len(), "{found:?}");
     assert!(
         images.iter().all(|i| found.iter().any(|f| f == i)),
@@ -165,7 +165,7 @@ fn collect_reports_same_target() {
 
 #[test]
 fn collect_keeps_missing_path() {
-    // a missing path isn't a directory, so it stays on the list for opening to fail on
+    // a missing path isn't a directory, so it stays on the list and fails later when opened
     let missing = temp_dir("collect_missing").join("nope");
     let files = collect(&args(&["-i".as_ref(), missing.as_os_str()])).unwrap();
     assert_eq!(files, [missing]);

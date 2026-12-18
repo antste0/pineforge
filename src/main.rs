@@ -49,8 +49,6 @@ fn main() {
 }
 
 // Dithering runs on one thread per image, so most of the speedup with several files comes from running them side by side
-// Plain threads instead of rayon, a rayon thread waiting on pixel work could steal another file and hold two images at once
-// A failed file doesn't stop the rest, otherwise which files got saved would depend on thread timing
 // Returns how many files failed, their errors are already printed
 fn transform_all(args: &Args, files: &[std::path::PathBuf]) -> usize {
     let budget = MemoryBudget::from_available_memory();
@@ -58,10 +56,12 @@ fn transform_all(args: &Args, files: &[std::path::PathBuf]) -> usize {
     let failed = AtomicUsize::new(0);
     let workers = args.jobs().min(files.len());
 
+    // Plain threads instead of rayon, a rayon thread waiting on pixel work could steal another file and hold two images at once
     thread::scope(|s| {
         for _ in 0..workers {
             s.spawn(|| {
                 while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    // A failed file doesn't stop the rest, otherwise which files got saved would depend on thread timing
                     if let Err(e) = transform_single(args, file, &budget) {
                         eprintln!("error: {e}");
                         failed.fetch_add(1, Ordering::Relaxed);

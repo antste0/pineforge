@@ -84,7 +84,7 @@ fn keep_lightness_keeps_lightness() {
         strength: 1.0,
         keep_lightness: true,
     };
-    // grays stay inside what a pixel can show after tinting, so clamping doesn't move them
+    // grays stay within 0-255 after tinting, so clamping doesn't move them
     let original = image::RgbaImage::from_fn(8, 1, |x, _| {
         let v = 60 + x as u8 * 20;
         image::Rgba([v, v, v, 255])

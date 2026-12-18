@@ -60,7 +60,7 @@ pub fn process_all(img: &DynamicImage, method: Method, output: &Path) -> Result<
     let extension = output.extension().and_then(|e| e.to_str()).unwrap_or("png");
 
     // dithering is sequential within one image, so the parallelism is across palettes
-    // on the rayon pool, so --jobs limits these threads as well
+    // they run on the rayon pool, which --jobs also limits
     // a palette that has started always finishes, an error only stops the ones not started yet
     Palette::ALL.par_iter().try_for_each(|&variant| {
         let path = output.with_file_name(format!(
@@ -77,11 +77,6 @@ fn is_jpeg(path: &Path) -> bool {
 }
 
 // Peak memory of one image, from its header, before it's decoded
-// Every palette run holds its RGBA copy (4 bytes per pixel) throughout
-// The rest is freed between transforming and saving, so the peak is the larger of the two phases, not their sum
-// The 50 MB of map_unique_colors is its worst case, few distinct colors leave most of the table untouched
-// Saving makes an RGB copy (3) unless alpha is kept, PNG and WebP encoders also hold about 2.5 times the raw output
-// Both alpha cases come to at most 11 bytes per pixel, so whether the input has alpha doesn't need to be known
 pub fn memory_needed(
     decoded: u64,
     pixels: u64,
@@ -92,12 +87,19 @@ pub fn memory_needed(
     let transform = match method {
         // the error buffer, three f32 per pixel
         Method::Quantize { dither: true } => pixels * 12,
+        // The 50 MB of map_unique_colors is its worst case
+        // With few distinct colors most of the table stays untouched
         _ => 50 << 20,
     };
+    // Saving makes an RGB copy (3) unless alpha is kept
+    // PNG and WebP encoders also hold about 2.5 times the raw output
+    // Both alpha cases come to at most 11 bytes per pixel, so one figure covers inputs with and without alpha
     let save = if is_jpeg(output) {
         pixels * 3
     } else {
         pixels * 11
     };
+    // Every palette run holds its RGBA copy (4 bytes per pixel) throughout
+    // The rest is freed between transforming and saving, so the peak is the larger of the two phases, not their sum
     decoded + palettes * (pixels * 4 + transform.max(save))
 }
