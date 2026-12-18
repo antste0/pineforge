@@ -123,17 +123,30 @@ fn collect_expands_directories_and_keeps_files() {
     let dir = temp_dir("collect_mixed");
     fs::create_dir_all(dir.join("d")).unwrap();
     fs::write(dir.join("d/a.png"), b"").unwrap();
-    // a file given directly is kept even when it looks like an earlier output
-    let file = dir.join("b_rosepine.png");
+    let file = dir.join("b.png");
     fs::write(&file, b"").unwrap();
+    // a file given directly is skipped like in a directory when it looks like an earlier output
+    let output = dir.join("b_rosepine.png");
+    fs::write(&output, b"").unwrap();
 
     let files = collect(&args(&[
         "-i".as_ref(),
         dir.join("d").as_os_str(),
         file.as_os_str(),
+        output.as_os_str(),
     ]))
     .unwrap();
     assert_eq!(files, [dir.join("d/a.png"), file]);
+}
+
+#[test]
+fn collect_fails_when_only_outputs_are_given() {
+    let dir = temp_dir("collect_only_outputs");
+    let output = dir.join("a_rosepine.png");
+    fs::write(&output, b"").unwrap();
+
+    let err = collect(&args(&["-i".as_ref(), output.as_os_str()])).unwrap_err();
+    assert!(err.contains("nothing to transform"), "{err}");
 }
 
 #[test]
@@ -166,7 +179,15 @@ fn collect_reports_same_target() {
 #[test]
 fn collect_keeps_missing_path() {
     // a missing path isn't a directory, so it stays on the list and fails later when opened
-    let missing = temp_dir("collect_missing").join("nope");
-    let files = collect(&args(&["-i".as_ref(), missing.as_os_str()])).unwrap();
-    assert_eq!(files, [missing]);
+    // An output name doesn't change that, there is no earlier run to skip
+    let dir = temp_dir("collect_missing");
+    let missing = dir.join("nope");
+    let missing_output = dir.join("nope_rosepine.png");
+    let files = collect(&args(&[
+        "-i".as_ref(),
+        missing.as_os_str(),
+        missing_output.as_os_str(),
+    ]))
+    .unwrap();
+    assert_eq!(files, [missing, missing_output]);
 }

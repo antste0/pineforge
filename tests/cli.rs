@@ -538,3 +538,75 @@ fn directory_skips_already_processed_files() {
         assert_eq!(out.matches("Skipping").count(), first.len() - 1, "{out}");
     }
 }
+
+#[test]
+fn shell_glob_expands_to_several_inputs() {
+    let dir = temp_dir("shell_glob");
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    gradient(false).save(dir.join("a.png")).unwrap();
+    gradient(true).save(dir.join("b.png")).unwrap();
+    image::DynamicImage::ImageRgba8(gradient(false))
+        .to_rgb8()
+        .save(dir.join("c.jpg"))
+        .unwrap();
+
+    // pineforge never sees the pattern, the shell turns it into one argument per file
+    // The binary goes in as $0 so its path needs no quoting inside the script
+    let sh = |script: &str| {
+        Command::new("sh")
+            .args(["-c", script, env!("CARGO_BIN_EXE_pineforge")])
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+
+    let res = sh(r#""$0" -i *.png -o out"#);
+    assert!(
+        res.status.success(),
+        "{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    for name in ["a_rosepine.png", "b_rosepine.png"] {
+        assert!(out.join(name).exists(), "missing out/{name}");
+    }
+    assert!(!out.join("c_rosepine.jpg").exists());
+
+    // sh passes a pattern without matches through as is, which must fail like any missing file
+    let res = sh(r#""$0" -i *.webp"#);
+    assert!(!res.status.success());
+    let stderr = String::from_utf8_lossy(&res.stderr);
+    assert!(stderr.contains("*.webp"), "{stderr}");
+}
+
+#[test]
+fn shell_glob_rerun_skips_earlier_outputs() {
+    let dir = temp_dir("shell_glob_rerun");
+    gradient(false).save(dir.join("a.png")).unwrap();
+    let sh = |script: &str| {
+        Command::new("sh")
+            .args(["-c", script, env!("CARGO_BIN_EXE_pineforge")])
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+
+    // the second run's glob also matches a_rosepine.png written by the first one
+    for _ in 0..2 {
+        let res = sh(r#""$0" -i *.png"#);
+        assert!(
+            res.status.success(),
+            "{}",
+            String::from_utf8_lossy(&res.stderr)
+        );
+    }
+    assert!(dir.join("a_rosepine.png").exists());
+    assert!(!dir.join("a_rosepine_rosepine.png").exists());
+
+    // with nothing left to transform the run fails instead of succeeding without output
+    let res = sh(r#""$0" -i a_rosepine.png"#);
+    assert!(!res.status.success());
+    let stderr = String::from_utf8_lossy(&res.stderr);
+    assert!(stderr.contains("nothing to transform"), "{stderr}");
+    assert!(!dir.join("a_rosepine_rosepine.png").exists());
+}

@@ -13,6 +13,7 @@ use crate::process::output_suffix;
 // Errors come back instead of exiting so the checks can be unit tested
 pub fn collect(args: &Args) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
+    let mut skipped = false;
     for path in &args.input {
         if path.is_dir() {
             let found = get_files(path, args.recursive)
@@ -22,10 +23,19 @@ pub fn collect(args: &Args) -> Result<Vec<PathBuf>, String> {
                 eprintln!("warning: no images to transform in {}", path.display());
             }
             files.extend(found);
+        } else if path.is_file() && processed(path) {
+            // a shell glob like *.png names earlier outputs too, and is indistinguishable from typing them out
+            // Renaming the file is the way to transform an output again
+            report_skipped(path);
+            skipped = true;
         } else {
             // a path that doesn't exist stays on the list so it fails with the same error as an unreadable file
             files.push(path.clone());
         }
+    }
+    // a run that only names earlier outputs would otherwise succeed without writing anything
+    if files.is_empty() && skipped {
+        return Err("nothing to transform, every input is an output of an earlier run".into());
     }
     check_collisions(args, &files)?;
     Ok(files)
@@ -68,12 +78,19 @@ fn get_files(dir: &Path, recursive: bool) -> io::Result<Vec<PathBuf>> {
             continue;
         }
         if processed(&path) {
-            println!("Skipping {} (output of an earlier run)", path.display());
+            report_skipped(&path);
         } else {
             files.push(path);
         }
     }
     Ok(files)
+}
+
+fn report_skipped(path: &Path) {
+    println!(
+        "Skipping {} (output of an earlier run, rename it to transform it anyway)",
+        path.display()
+    );
 }
 
 fn readable(path: &Path) -> bool {
