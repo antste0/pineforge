@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use image::{DynamicImage, ImageFormat};
+use image::{DynamicImage, ImageFormat, RgbaImage};
 use rayon::prelude::*;
 
 use crate::color::map_colors;
@@ -34,17 +34,39 @@ pub fn suffixed_name(path: &Path, variant: Option<Palette>) -> String {
     format!("{stem}{}.{ext}", output_suffix(variant))
 }
 
+// By value, so the decoded original is freed right after conversion
 pub fn process_single_palette(
-    img: &DynamicImage,
+    img: DynamicImage,
     method: Method,
     palette: &[PaletteEntry],
     output: &Path,
 ) -> Result<(), String> {
     // remember whether the original had transparency
     let has_alpha = img.color().has_alpha();
-    // normalize every input format to 8-bit RGBA
-    let mut img = img.to_rgba8();
+    // no copy when the input is already RGBA8
+    transform_and_save(img.into_rgba8(), has_alpha, method, palette, output)
+}
 
+pub fn process_all(img: DynamicImage, method: Method, output: &Path) -> Result<(), String> {
+    let has_alpha = img.color().has_alpha();
+    // Runs copy the RGBA8 form, the original is dropped here
+    let base = img.into_rgba8();
+    // dithering is sequential within one image, so the parallelism is across palettes
+    // they run on the rayon pool, which --jobs also limits
+    // a palette that has started always finishes, an error only stops the ones not started yet
+    Palette::ALL.par_iter().try_for_each(|&variant| {
+        let path = output.with_file_name(suffixed_name(output, Some(variant)));
+        transform_and_save(base.clone(), has_alpha, method, &variant.entries(), &path)
+    })
+}
+
+fn transform_and_save(
+    mut img: RgbaImage,
+    has_alpha: bool,
+    method: Method,
+    palette: &[PaletteEntry],
+    output: &Path,
+) -> Result<(), String> {
     match method {
         Method::Quantize { dither: true } => dither(&mut img, palette),
         Method::Quantize { dither: false } => map_colors(&mut img, palette),
@@ -60,16 +82,6 @@ pub fn process_single_palette(
     .map_err(|e| format!("failed to save {}: {e}", output.display()))?;
     println!("Saved to {}", output.display());
     Ok(())
-}
-
-pub fn process_all(img: &DynamicImage, method: Method, output: &Path) -> Result<(), String> {
-    // dithering is sequential within one image, so the parallelism is across palettes
-    // they run on the rayon pool, which --jobs also limits
-    // a palette that has started always finishes, an error only stops the ones not started yet
-    Palette::ALL.par_iter().try_for_each(|&variant| {
-        let path = output.with_file_name(suffixed_name(output, Some(variant)));
-        process_single_palette(img, method, &variant.entries(), &path)
-    })
 }
 
 // JPEG can't store alpha, so it has to be dropped before saving
@@ -102,5 +114,9 @@ pub fn memory_needed(
     };
     // Every palette run holds its RGBA copy (4 bytes per pixel) throughout
     // The rest is freed between transforming and saving, so the peak is the larger of the two phases, not their sum
-    decoded + palettes * (pixels * 4 + transform.max(save))
+    let runs = palettes * (pixels * 4 + transform.max(save));
+    // Several runs copy from a base that lives until the last one starts
+    let base = if palettes > 1 { pixels * 4 } else { 0 };
+    // The decoded original only lives during conversion
+    (decoded + pixels * 4).max(base + runs)
 }

@@ -100,9 +100,9 @@ fn transform_single(args: &Args, input: &Path, budget: &MemoryBudget) -> Result<
     println!("Processing {}", input.display());
 
     if args.all {
-        process::process_all(&img, args.method(), &target)
+        process::process_all(img, args.method(), &target)
     } else {
-        process::process_single_palette(&img, args.method(), &args.palette.entries(), &target)
+        process::process_single_palette(img, args.method(), &args.palette.entries(), &target)
     }
 }
 
