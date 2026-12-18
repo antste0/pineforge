@@ -3,18 +3,28 @@ mod cli;
 mod color;
 mod dither;
 mod filter;
+mod memory_budget;
 mod palette;
 mod process;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 use clap::Parser;
-use image::ImageReader;
+use image::{DynamicImage, ImageDecoder, ImageReader};
 
 use cli::Args;
+use memory_budget::MemoryBudget;
 
 fn main() {
     let args = Args::parse();
+
+    // pixel work in color.rs and the --all palettes run on the global pool, so --jobs covers them too
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(args.jobs())
+        .build_global()
+        .unwrap_or_else(|e| fail(&format!("failed to start threads: {e}")));
 
     // checked up front so a typo in the path fails before any image is processed
     if let Some(dir) = args.output_dir()
@@ -28,23 +38,71 @@ fn main() {
 
     let files = bulk::collect(&args).unwrap_or_else(|e| fail(&e));
 
-    for file in &files {
-        transform_single(&args, file);
+    let failed = transform_all(&args, &files);
+    // with many files a single error is easy to miss among the "Saved to" lines
+    if failed > 0 && files.len() > 1 {
+        fail(&format!("{failed} of {} files failed", files.len()));
+    }
+    if failed > 0 {
+        std::process::exit(1);
     }
 }
 
-fn transform_single(args: &Args, input: &Path) {
-    let img = ImageReader::open(input)
-        .unwrap_or_else(|e| fail(&format!("failed to open {}: {e}", input.display())))
-        .decode()
-        .unwrap_or_else(|e| fail(&format!("failed to decode {}: {e}", input.display())));
+// Dithering runs on one thread per image, so most of the speedup with several files comes from running them side by side
+// Plain threads instead of rayon, a rayon thread waiting on pixel work could steal another file and hold two images at once
+// A failed file doesn't stop the rest, otherwise which files got saved would depend on thread timing
+// Returns how many files failed, their errors are already printed
+fn transform_all(args: &Args, files: &[std::path::PathBuf]) -> usize {
+    let budget = MemoryBudget::from_available_memory();
+    let next = AtomicUsize::new(0);
+    let failed = AtomicUsize::new(0);
+    let workers = args.jobs().min(files.len());
+
+    thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Err(e) = transform_single(args, file, &budget) {
+                        eprintln!("error: {e}");
+                        failed.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    failed.into_inner()
+}
+
+fn transform_single(args: &Args, input: &Path, budget: &MemoryBudget) -> Result<(), String> {
+    let decoder = ImageReader::open(input)
+        .map_err(|e| format!("failed to open {}: {e}", input.display()))?
+        .into_decoder()
+        .map_err(|e| format!("failed to decode {}: {e}", input.display()))?;
+
+    // the header alone gives the size, so memory is reserved before the pixels are loaded
+    let (w, h) = decoder.dimensions();
+    let palettes = if args.all {
+        palette::Palette::ALL.len() as u64
+    } else {
+        1
+    };
+    let target = args.target(input);
+    let _permit = budget.acquire(process::memory_needed(
+        decoder.total_bytes(),
+        u64::from(w) * u64::from(h),
+        palettes,
+        args.method(),
+        &target,
+    ));
+
+    let img = DynamicImage::from_decoder(decoder)
+        .map_err(|e| format!("failed to decode {}: {e}", input.display()))?;
     println!("Processing {}", input.display());
 
-    let target = args.target(input);
     if args.all {
-        process::process_all(&img, args.method(), &target);
+        process::process_all(&img, args.method(), &target)
     } else {
-        process::process_single_palette(&img, args.method(), &args.palette.entries(), &target);
+        process::process_single_palette(&img, args.method(), &args.palette.entries(), &target)
     }
 }
 

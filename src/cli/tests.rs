@@ -192,3 +192,25 @@ fn filter_values_are_validated() {
     assert!(try_parse(&["-i", "p.png", "--strength", "0"]).is_ok());
     assert!(try_parse(&["-i", "p.png", "--strength", "1"]).is_ok());
 }
+
+#[test]
+fn jobs_default_to_cpu_cores() {
+    let cores = std::thread::available_parallelism().unwrap().get();
+    assert_eq!(parse(&["-i", "a.png"]).jobs(), cores);
+    assert_eq!(parse(&["-i", "a.png", "-j", "3"]).jobs(), 3);
+    // zero threads would never process anything
+    assert_eq!(
+        error_kind(&["-i", "a.png", "-j", "0"]),
+        ErrorKind::ValueValidation
+    );
+}
+
+#[test]
+fn negative_jobs_are_rejected_as_a_jobs_value() {
+    // not UnknownArgument, the error has to point at --jobs
+    for args in [["-i", "a.png", "-j", "-3"], ["-i", "a.png", "--jobs", "-3"]] {
+        let err = try_parse(&args).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ValueValidation);
+        assert!(err.to_string().contains("greater than 0"), "{err}");
+    }
+}

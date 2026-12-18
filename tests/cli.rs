@@ -340,6 +340,29 @@ fn directory_processes_every_image_in_it() {
 }
 
 #[test]
+fn broken_file_does_not_stop_the_rest() {
+    let dir = temp_dir("broken");
+    gradient(false).save(dir.join("a.png")).unwrap();
+    gradient(false).save(dir.join("c.png")).unwrap();
+    std::fs::write(dir.join("b.png"), "not an image").unwrap();
+
+    // one thread and files named in order, so c.png only starts after b.png has already failed
+    let out = Command::new(env!("CARGO_BIN_EXE_pineforge"))
+        .args(["-j", "1", "-i"])
+        .args(["a.png", "b.png", "c.png"].map(|name| dir.join(name)))
+        .output()
+        .unwrap();
+
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("b.png"), "{stderr}");
+    assert!(stderr.contains("1 of 3 files failed"), "{stderr}");
+    assert!(dir.join("a_rosepine.png").exists());
+    assert!(dir.join("c_rosepine.png").exists());
+    assert!(!dir.join("b_rosepine.png").exists());
+}
+
+#[test]
 fn directory_matches_single_file_runs() {
     let dir = temp_dir("dir_matches_single");
     let input = dir.join("in");

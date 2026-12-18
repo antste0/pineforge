@@ -1,4 +1,5 @@
 use std::ffi::OsStr;
+use std::num::NonZeroUsize;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
 use clap::{ArgAction, Parser};
@@ -50,6 +51,11 @@ pub struct Args {
     /// Recursively include subdirectories
     #[arg(short, long)]
     pub recursive: bool,
+
+    /// How many threads to use, also the most images processed at once [default: number of CPU cores]
+    // Without allow_negative_numbers -3 is taken for an unknown flag and the error doesn't mention --jobs
+    #[arg(short, long, value_name = "n", value_parser = parse_jobs, allow_negative_numbers = true)]
+    pub jobs: Option<NonZeroUsize>,
 }
 
 fn parse_strength(s: &str) -> Result<f32, String> {
@@ -70,7 +76,19 @@ fn parse_softness(s: &str) -> Result<f32, String> {
     }
 }
 
+// The default parser only says "invalid digit" for a minus sign
+fn parse_jobs(s: &str) -> Result<NonZeroUsize, String> {
+    s.parse()
+        .map_err(|_| "must be a whole number greater than 0".into())
+}
+
 impl Args {
+    pub fn jobs(&self) -> usize {
+        self.jobs
+            .or_else(|| std::thread::available_parallelism().ok())
+            .map_or(1, NonZeroUsize::get)
+    }
+
     pub fn method(&self) -> Method {
         if self.soft && self.dither {
             Method::Soft {

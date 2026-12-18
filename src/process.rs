@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use image::{DynamicImage, ImageFormat};
+use rayon::prelude::*;
 
 use crate::color::map_colors;
 use crate::dither::dither;
@@ -28,7 +29,7 @@ pub fn process_single_palette(
     method: Method,
     palette: &[PaletteEntry],
     output: &Path,
-) {
+) -> Result<(), String> {
     // remember whether the original had transparency
     let has_alpha = img.color().has_alpha();
     // normalize every input format to 8-bit RGBA
@@ -41,17 +42,17 @@ pub fn process_single_palette(
     }
 
     // drop alpha when unsupported/unused
-    let supports_alpha = !matches!(ImageFormat::from_path(output), Ok(ImageFormat::Jpeg));
-    if has_alpha && supports_alpha {
+    if has_alpha && !is_jpeg(output) {
         img.save(output)
     } else {
         DynamicImage::ImageRgba8(img).to_rgb8().save(output)
     }
-    .unwrap_or_else(|e| crate::fail(&format!("failed to save {}: {e}", output.display())));
+    .map_err(|e| format!("failed to save {}: {e}", output.display()))?;
     println!("Saved to {}", output.display());
+    Ok(())
 }
 
-pub fn process_all(img: &DynamicImage, method: Method, output: &Path) {
+pub fn process_all(img: &DynamicImage, method: Method, output: &Path) -> Result<(), String> {
     let stem = output
         .file_stem()
         .and_then(|s| s.to_str())
@@ -59,15 +60,44 @@ pub fn process_all(img: &DynamicImage, method: Method, output: &Path) {
     let extension = output.extension().and_then(|e| e.to_str()).unwrap_or("png");
 
     // dithering is sequential within one image, so the parallelism is across palettes
-    std::thread::scope(|s| {
-        for variant in Palette::ALL {
-            s.spawn(move || {
-                let path = output.with_file_name(format!(
-                    "{stem}{}.{extension}",
-                    output_suffix(Some(variant))
-                ));
-                process_single_palette(img, method, &variant.entries(), &path);
-            });
-        }
-    });
+    // on the rayon pool, so --jobs limits these threads as well
+    // a palette that has started always finishes, an error only stops the ones not started yet
+    Palette::ALL.par_iter().try_for_each(|&variant| {
+        let path = output.with_file_name(format!(
+            "{stem}{}.{extension}",
+            output_suffix(Some(variant))
+        ));
+        process_single_palette(img, method, &variant.entries(), &path)
+    })
+}
+
+// JPEG can't store alpha, so it has to be dropped before saving
+fn is_jpeg(path: &Path) -> bool {
+    matches!(ImageFormat::from_path(path), Ok(ImageFormat::Jpeg))
+}
+
+// Peak memory of one image, from its header, before it's decoded
+// Every palette run holds its RGBA copy (4 bytes per pixel) throughout
+// The rest is freed between transforming and saving, so the peak is the larger of the two phases, not their sum
+// The 50 MB of map_unique_colors is its worst case, few distinct colors leave most of the table untouched
+// Saving makes an RGB copy (3) unless alpha is kept, PNG and WebP encoders also hold about 2.5 times the raw output
+// Both alpha cases come to at most 11 bytes per pixel, so whether the input has alpha doesn't need to be known
+pub fn memory_needed(
+    decoded: u64,
+    pixels: u64,
+    palettes: u64,
+    method: Method,
+    output: &Path,
+) -> u64 {
+    let transform = match method {
+        // the error buffer, three f32 per pixel
+        Method::Quantize { dither: true } => pixels * 12,
+        _ => 50 << 20,
+    };
+    let save = if is_jpeg(output) {
+        pixels * 3
+    } else {
+        pixels * 11
+    };
+    decoded + palettes * (pixels * 4 + transform.max(save))
 }
