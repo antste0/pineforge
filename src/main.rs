@@ -7,7 +7,7 @@ mod memory_budget;
 mod palette;
 mod process;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
@@ -16,6 +16,7 @@ use image::{DynamicImage, ImageDecoder, ImageReader};
 
 use cli::Args;
 use memory_budget::MemoryBudget;
+use palette::Palette;
 
 fn main() {
     let args = Args::parse();
@@ -42,15 +43,14 @@ fn main() {
     // with many files a single error is easy to miss among the "Saved to" lines
     if failed > 0 && files.len() > 1 {
         fail(&format!("{failed} of {} files failed", files.len()));
-    }
-    if failed > 0 {
+    } else if failed > 0 {
         std::process::exit(1);
     }
 }
 
 // Dithering runs on one thread per image, so most of the speedup with several files comes from running them side by side
 // Returns how many files failed, their errors are already printed
-fn transform_all(args: &Args, files: &[std::path::PathBuf]) -> usize {
+fn transform_all(args: &Args, files: &[PathBuf]) -> usize {
     let budget = MemoryBudget::from_available_memory();
     let next = AtomicUsize::new(0);
     let failed = AtomicUsize::new(0);
@@ -82,7 +82,7 @@ fn transform_single(args: &Args, input: &Path, budget: &MemoryBudget) -> Result<
     // the header alone gives the size, so memory is reserved before the pixels are loaded
     let (w, h) = decoder.dimensions();
     let palettes = if args.all {
-        palette::Palette::ALL.len() as u64
+        Palette::ALL.len() as u64
     } else {
         1
     };

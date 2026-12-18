@@ -6,7 +6,7 @@ use clap::{ArgAction, Parser};
 
 use crate::filter::Mix;
 use crate::palette::Palette;
-use crate::process::{Method, output_suffix};
+use crate::process::{Method, suffixed_name};
 
 #[derive(Parser, Debug)]
 #[command(version, about = "Transform any image to fit the Rose Pine palette")]
@@ -108,15 +108,7 @@ impl Args {
 
     // The input comes as a parameter because it can be a file from an input directory, not --input itself
     pub fn output_path(&self, input: &Path) -> PathBuf {
-        let stem = input
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("output");
-        let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("png");
-        self.place(
-            input,
-            format!("{stem}{}.{ext}", output_suffix(None)).as_ref(),
-        )
+        self.place(input, suffixed_name(input, None).as_ref())
     }
 
     // Name for --all to build on, without _rosepine so the variant names don't get it twice

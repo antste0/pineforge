@@ -24,6 +24,16 @@ pub fn output_suffix(variant: Option<Palette>) -> String {
     }
 }
 
+// File name of path with the suffix of variant added before the extension
+pub fn suffixed_name(path: &Path, variant: Option<Palette>) -> String {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("output");
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("png");
+    format!("{stem}{}.{ext}", output_suffix(variant))
+}
+
 pub fn process_single_palette(
     img: &DynamicImage,
     method: Method,
@@ -53,20 +63,11 @@ pub fn process_single_palette(
 }
 
 pub fn process_all(img: &DynamicImage, method: Method, output: &Path) -> Result<(), String> {
-    let stem = output
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("output");
-    let extension = output.extension().and_then(|e| e.to_str()).unwrap_or("png");
-
     // dithering is sequential within one image, so the parallelism is across palettes
     // they run on the rayon pool, which --jobs also limits
     // a palette that has started always finishes, an error only stops the ones not started yet
     Palette::ALL.par_iter().try_for_each(|&variant| {
-        let path = output.with_file_name(format!(
-            "{stem}{}.{extension}",
-            output_suffix(Some(variant))
-        ));
+        let path = output.with_file_name(suffixed_name(output, Some(variant)));
         process_single_palette(img, method, &variant.entries(), &path)
     })
 }
