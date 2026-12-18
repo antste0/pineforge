@@ -6,10 +6,10 @@ use rayon::prelude::*;
 use crate::palette::PaletteEntry;
 
 // Pixel values aren't proportional to brightness - 128 is about a fifth of 255, not half
-// Colors have to be compared on real brightness, so this turns a 0-255 value into linear 0.0-1.0
+// Colors have to be compared on real brightness, not on raw pixel values
 // Very dark values are scaled linearly, the rest go through a 2.4 power curve
-// powf is slow and there are only 256 possible inputs, so every result is computed once and looked up afterwards
 pub fn srgb_to_linear(c: u8) -> f32 {
+    // powf is slow and there are only 256 possible inputs, so every result is computed once and looked up afterwards
     static LUT: LazyLock<[f32; 256]> =
         LazyLock::new(|| std::array::from_fn(|i| compute_srgb_to_linear(i as u8)));
     LUT[c as usize]
@@ -80,28 +80,26 @@ pub fn color_distance(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 // Checks every palette color, with only 15 of them that's cheap enough
-// Takes an already converted color, so dithering can pass in values with error added
-// unwrap is safe because the palette is never empty
-// Distances are computed up front, comparing them inside min_by would compute each one twice
+// Takes an already converted color so dithering can pass in values with error added
 pub fn nearest_color(lab: [f32; 3], palette: &[PaletteEntry]) -> PaletteEntry {
     *palette
         .iter()
+        // Distances are computed up front, comparing them inside min_by would compute each one twice
         .map(|p| (color_distance(lab, p.1), p))
         .min_by(|x, y| x.0.total_cmp(&y.0))
-        .unwrap()
+        .expect("palette is never empty")
         .1
 }
 
 // Replaces each pixel's color in place, leaving its alpha untouched
-// Every pixel is independent here, so it can go through map_unique_colors (dithering can't, each pixel depends on the previous ones)
+// Every pixel is independent here, so it can go through map_unique_colors
+// Dithering can't, each pixel there depends on the previous ones
 pub fn map_colors(img: &mut image::RgbaImage, palette: &[PaletteEntry]) {
     map_unique_colors(img, |rgb| nearest_color(rgb_to_oklab(rgb), palette).0);
 }
 
 // Replaces the RGB of every pixel with f(RGB), leaving alpha untouched
 // The result depends only on the RGB value, and even large photos have about 1-10% unique colors, so each one is computed once
-// A table indexed by the whole 0xRRGGBB value makes every lookup a single read, unlike sorting or hashing
-// The table is 48 MB, but it starts zeroed so the OS only backs the pages that actually get written
 pub fn map_unique_colors(img: &mut image::RgbaImage, f: impl Fn([u8; 3]) -> [u8; 3] + Sync) {
     let key = |p: &[u8]| (p[0] as usize) << 16 | (p[1] as usize) << 8 | p[2] as usize;
 
@@ -112,6 +110,8 @@ pub fn map_unique_colors(img: &mut image::RgbaImage, f: impl Fn([u8; 3]) -> [u8;
         seen[k >> 6].fetch_or(1 << (k & 63), Ordering::Relaxed);
     });
 
+    // A table indexed by the whole 0xRRGGBB value makes every lookup a single read, unlike sorting or hashing
+    // The table is 48 MB, but it starts zeroed so the OS only backs the pages that actually get written
     // Each bitmap word covers 64 neighboring table entries, so threads never write to the same chunk
     let mut table = vec![[0u8; 3]; 1 << 24];
     table
