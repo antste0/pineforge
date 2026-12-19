@@ -77,7 +77,9 @@ fn transform_and_save(
     if has_alpha && !is_jpeg(output) {
         img.save(output)
     } else {
-        DynamicImage::ImageRgba8(img).to_rgb8().save(output)
+        // Bound first, so the RGBA buffer is freed before the encoder allocates
+        let rgb = DynamicImage::ImageRgba8(img).into_rgb8();
+        rgb.save(output)
     }
     .map_err(|e| format!("failed to save {}: {e}", output.display()))?;
     println!("Saved to {}", output.display());
@@ -94,6 +96,7 @@ pub fn memory_needed(
     decoded: u64,
     pixels: u64,
     palettes: u64,
+    has_alpha: bool,
     method: Method,
     output: &Path,
 ) -> u64 {
@@ -104,15 +107,19 @@ pub fn memory_needed(
         // With few distinct colors most of the table stays untouched
         _ => 50 << 20,
     };
-    // Saving makes an RGB copy (3) unless alpha is kept
-    // PNG and WebP encoders also hold about 2.5 times the raw output
-    // Both alpha cases come to at most 11 bytes per pixel, so one figure covers inputs with and without alpha
-    let save = if is_jpeg(output) {
+    // Relative to the run's RGBA copy (4 bytes per pixel), even where saving frees it first
+    // PNG and WebP encoders hold about 2.5 times the raw output
+    let save = if has_alpha && !is_jpeg(output) {
+        // The encoder works straight from RGBA, 2.5 * 4
+        pixels * 10
+    } else if is_jpeg(output) {
+        // The peak is the conversion, while the RGB copy (3) still sits next to the RGBA
         pixels * 3
     } else {
-        pixels * 11
+        // RGBA is freed before encoding, which then holds RGB plus its encoder, 3 + 7.5 = 10.5, so 6.5 above the 4, rounded up
+        pixels * 7
     };
-    // Every palette run holds its RGBA copy (4 bytes per pixel) throughout
+    // Every palette run holds its RGBA copy (4 bytes per pixel) while transforming
     // The rest is freed between transforming and saving, so the peak is the larger of the two phases, not their sum
     let runs = palettes * (pixels * 4 + transform.max(save));
     // Several runs copy from a base that lives until the last one starts
