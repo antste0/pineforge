@@ -1,3 +1,5 @@
+use std::fs;
+use std::path::Path;
 use std::sync::{Condvar, Mutex};
 
 // Caps the memory taken by images processed at once
@@ -24,8 +26,9 @@ impl MemoryBudget {
     }
 
     // Half of what's available, the estimates are rough and other programs need memory too
+    // The process's own memory is taken off once here, the per image estimates leave it out
     pub fn from_available_memory() -> Self {
-        Self::new(available_memory() / 2)
+        Self::new((available_memory() / 2).saturating_sub(PROCESS_OVERHEAD))
     }
 
     // Blocks until the bytes fit
@@ -42,6 +45,19 @@ impl MemoryBudget {
         }
     }
 
+    // Takes the bytes only if they fit right now, for work that can also run later under an existing permit
+    pub fn try_acquire(&self, bytes: u64) -> Option<Permit<'_>> {
+        let mut used = self.used.lock().unwrap();
+        if *used + bytes > self.limit {
+            return None;
+        }
+        *used += bytes;
+        Some(Permit {
+            budget: self,
+            bytes,
+        })
+    }
+
     #[cfg(test)]
     fn used(&self) -> u64 {
         *self.used.lock().unwrap()
@@ -56,17 +72,59 @@ impl Drop for Permit<'_> {
     }
 }
 
-// Read from /proc/meminfo on Linux, elsewhere (or when it can't be read) a guess that fits most machines
+// The binary, thread stacks and small buffers, measured at 4 to 10 MiB with a tiny image
+const PROCESS_OVERHEAD: u64 = 16 << 20;
+
+// The lower of the machine's and the cgroup's free memory, a container or systemd limit is invisible in /proc/meminfo
+// Elsewhere, or when nothing can be read, a guess that fits most machines
 fn available_memory() -> u64 {
     const FALLBACK: u64 = 4 << 30;
-    let Ok(info) = std::fs::read_to_string("/proc/meminfo") else {
-        return FALLBACK;
-    };
+    let host = host_available().unwrap_or(FALLBACK);
+    let cgroup = fs::read_to_string("/proc/self/cgroup")
+        .ok()
+        .and_then(|own| cgroup_available(Path::new("/sys/fs/cgroup"), &own));
+    cgroup.map_or(host, |c| c.min(host))
+}
+
+fn host_available() -> Option<u64> {
+    let info = fs::read_to_string("/proc/meminfo").ok()?;
     info.lines()
         .find_map(|line| line.strip_prefix("MemAvailable:"))
         .and_then(|rest| rest.trim().strip_suffix("kB"))
         .and_then(|kb| kb.trim().parse::<u64>().ok())
-        .map_or(FALLBACK, |kb| kb * 1024)
+        .map(|kb| kb * 1024)
+}
+
+// cgroup v2 lists its single hierarchy as "0::<path>", v1 has no such line and is skipped
+// A limit on any ancestor applies too, so the lowest free amount on the way to the root wins
+fn cgroup_available(root: &Path, own: &str) -> Option<u64> {
+    let path = own.lines().find_map(|line| line.strip_prefix("0::"))?;
+    let mut dir = root.join(path.trim_start_matches('/'));
+    let mut lowest: Option<u64> = None;
+    loop {
+        if let Some(free) = cgroup_free(&dir) {
+            lowest = Some(lowest.map_or(free, |l| l.min(free)));
+        }
+        if dir == root || !dir.pop() {
+            return lowest;
+        }
+    }
+}
+
+// None when the cgroup has no limit, memory.max then reads "max"
+fn cgroup_free(dir: &Path) -> Option<u64> {
+    let read = |name: &str| fs::read_to_string(dir.join(name)).ok();
+    let max = read("memory.max")?.trim().parse::<u64>().ok()?;
+    let current = read("memory.current")?.trim().parse::<u64>().ok()?;
+    // Inactive page cache is reclaimed before the limit is hit, so it doesn't count as used
+    let inactive = read("memory.stat")
+        .and_then(|stat| {
+            stat.lines()
+                .find_map(|line| line.strip_prefix("inactive_file "))
+                .and_then(|v| v.trim().parse::<u64>().ok())
+        })
+        .unwrap_or(0);
+    Some(max.saturating_sub(current.saturating_sub(inactive)))
 }
 
 #[cfg(test)]

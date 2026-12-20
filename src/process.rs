@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use image::{DynamicImage, ImageFormat};
+use image::{ColorType, DynamicImage, ImageFormat, RgbImage, RgbaImage};
 use rayon::prelude::*;
 
 use crate::color::map_colors;
@@ -15,8 +15,8 @@ pub enum Method {
     Soft { softness: f32, mix: Mix },
 }
 
-// The only place that decides output names, input directories recognise earlier outputs by the same rule
-// None is a single palette run, which doesn't say which palette it used
+// Single source of output names, input directories use it to skip earlier outputs
+// None marks a single palette run, whose name doesn't include the palette
 pub fn output_suffix(variant: Option<Palette>) -> String {
     match variant {
         None => "_rosepine".into(),
@@ -24,7 +24,7 @@ pub fn output_suffix(variant: Option<Palette>) -> String {
     }
 }
 
-// File name of path with the suffix of variant added before the extension
+// Inserts the variant suffix before the extension
 pub fn suffixed_name(path: &Path, variant: Option<Palette>) -> String {
     let stem = path
         .file_stem()
@@ -34,42 +34,95 @@ pub fn suffixed_name(path: &Path, variant: Option<Palette>) -> String {
     format!("{stem}{}.{ext}", output_suffix(variant))
 }
 
+// Takes the image by value so the decoded original is freed right after conversion
 pub fn process_single_palette(
-    img: &DynamicImage,
+    img: DynamicImage,
     method: Method,
     palette: &[PaletteEntry],
     output: &Path,
 ) -> Result<(), String> {
-    // remember whether the original had transparency
+    // Checked before conversion, since RGBA8 always has an alpha channel
     let has_alpha = img.color().has_alpha();
-    // normalize every input format to 8-bit RGBA
-    let mut img = img.to_rgba8();
+    let rgba = match img {
+        // Color JPEGs decode to RGB8, so the common case avoids a second buffer
+        DynamicImage::ImageRgb8(rgb) => rgb_to_rgba_in_place(rgb),
+        // No copy when the input is already RGBA8
+        other => other.into_rgba8(),
+    };
+    transform_and_save(rgba, has_alpha, method, palette, output)
+}
 
+pub fn process_all(
+    img: DynamicImage,
+    method: Method,
+    output: &Path,
+    in_flight: usize,
+) -> Result<(), String> {
+    let has_alpha = img.color().has_alpha();
+    // Dithering is sequential within an image, so palettes run in parallel instead
+    // They share the rayon pool, which --jobs also limits
+    // A thread waiting on pixel work can steal another palette, so the pool size alone doesn't cap how many run at once
+    // Batches of in_flight palettes do, which is the bound the memory permits rely on
+    // A started palette always finishes, an error only cancels those not yet started
+    Palette::ALL.chunks(in_flight).try_for_each(|batch| {
+        batch.par_iter().try_for_each(|&variant| {
+            let path = output.with_file_name(suffixed_name(output, Some(variant)));
+            // Converting per run keeps the original, usually smaller than RGBA8, as the shared copy
+            transform_and_save(img.to_rgba8(), has_alpha, method, &variant.entries(), &path)
+        })
+    })
+}
+
+fn transform_and_save(
+    mut img: RgbaImage,
+    has_alpha: bool,
+    method: Method,
+    palette: &[PaletteEntry],
+    output: &Path,
+) -> Result<(), String> {
     match method {
         Method::Quantize { dither: true } => dither(&mut img, palette),
         Method::Quantize { dither: false } => map_colors(&mut img, palette),
         Method::Soft { softness, mix } => soft_map(&mut img, palette, softness, mix),
     }
 
-    // drop alpha when unsupported/unused
+    // Drop alpha when the format can't store it or the input had none
     if has_alpha && !is_jpeg(output) {
         img.save(output)
     } else {
-        DynamicImage::ImageRgba8(img).to_rgb8().save(output)
+        rgba_to_rgb_in_place(img).save(output)
     }
     .map_err(|e| format!("failed to save {}: {e}", output.display()))?;
     println!("Saved to {}", output.display());
     Ok(())
 }
 
-pub fn process_all(img: &DynamicImage, method: Method, output: &Path) -> Result<(), String> {
-    // dithering is sequential within one image, so the parallelism is across palettes
-    // they run on the rayon pool, which --jobs also limits
-    // a palette that has started always finishes, an error only stops the ones not started yet
-    Palette::ALL.par_iter().try_for_each(|&variant| {
-        let path = output.with_file_name(suffixed_name(output, Some(variant)));
-        process_single_palette(img, method, &variant.entries(), &path)
-    })
+// Growing the buffer reallocates in place for large images, so the peak is the RGBA size, not RGB plus RGBA
+fn rgb_to_rgba_in_place(img: RgbImage) -> RgbaImage {
+    let (w, h) = img.dimensions();
+    let mut buf = img.into_raw();
+    let n = buf.len() / 3;
+    buf.resize(n * 4, 255);
+    // Back to front, so every write lands past the pixels still to be read
+    for i in (0..n).rev() {
+        buf.copy_within(i * 3..i * 3 + 3, i * 4);
+        buf[i * 4 + 3] = 255;
+    }
+    RgbaImage::from_raw(w, h, buf).expect("buffer holds w * h RGBA pixels")
+}
+
+// Shrinking frees the tail, so the RGBA buffer is never copied whole before encoding
+fn rgba_to_rgb_in_place(img: RgbaImage) -> RgbImage {
+    let (w, h) = img.dimensions();
+    let mut buf = img.into_raw();
+    let n = buf.len() / 4;
+    // Front to back, so every write lands before the pixels still to be read
+    for i in 0..n {
+        buf.copy_within(i * 4..i * 4 + 3, i * 3);
+    }
+    buf.truncate(n * 3);
+    buf.shrink_to_fit();
+    RgbImage::from_raw(w, h, buf).expect("buffer holds w * h RGB pixels")
 }
 
 // JPEG can't store alpha, so it has to be dropped before saving
@@ -77,30 +130,54 @@ fn is_jpeg(path: &Path) -> bool {
     matches!(ImageFormat::from_path(path), Ok(ImageFormat::Jpeg))
 }
 
-// Peak memory of one image, from its header, before it's decoded
+// Upper bound on peak memory for one image, taken from the header before decoding
+// With --all it covers the original and one palette, each further palette in flight takes palette_memory
 pub fn memory_needed(
     decoded: u64,
     pixels: u64,
-    palettes: u64,
+    all: bool,
+    color: ColorType,
     method: Method,
     output: &Path,
 ) -> u64 {
-    let transform = match method {
-        // the error buffer, three f32 per pixel
-        Method::Quantize { dither: true } => pixels * 12,
-        // The 50 MB of map_unique_colors is its worst case
-        // With few distinct colors most of the table stays untouched
-        _ => 50 << 20,
-    };
-    // Saving makes an RGB copy (3) unless alpha is kept
-    // PNG and WebP encoders also hold about 2.5 times the raw output
-    // Both alpha cases come to at most 11 bytes per pixel, so one figure covers inputs with and without alpha
-    let save = if is_jpeg(output) {
-        pixels * 3
+    let run = palette_memory(pixels, color, method, output);
+    if all {
+        // The decoded original outlives every run
+        decoded + run
     } else {
-        pixels * 11
-    };
-    // Every palette run holds its RGBA copy (4 bytes per pixel) throughout
-    // The rest is freed between transforming and saving, so the peak is the larger of the two phases, not their sum
-    decoded + palettes * (pixels * 4 + transform.max(save))
+        // RGB8 grows into RGBA in place, other formats are dropped right after conversion
+        let load = if color == ColorType::Rgb8 {
+            pixels * 4
+        } else {
+            decoded + pixels * 4
+        };
+        load.max(run)
+    }
 }
+
+// Peak of transforming and saving one palette
+pub fn palette_memory(pixels: u64, color: ColorType, method: Method, output: &Path) -> u64 {
+    // Transform phase: the RGBA copy plus the method's working buffers
+    let transform = pixels * 4
+        + match method {
+            // The error buffer holds only two rows
+            Method::Quantize { dither: true } => 0,
+            // 50 MB is the worst case for map_unique_colors
+            // With few distinct colors most of the table is never touched
+            _ => 50 << 20,
+        };
+    // Save phase, including the RGBA copy
+    // PNG and WebP encoders buffer about 2.5x the raw output, JPEG streams
+    let save = match (is_jpeg(output), color.has_alpha()) {
+        // RGB is compacted inside the RGBA buffer
+        (true, _) => pixels * 4,
+        (false, true) => pixels * 14,
+        // RGBA is dropped before encoding, leaving RGB plus the encoder
+        (false, false) => pixels * 11,
+    };
+    // Method buffers are released before saving, so the phases don't overlap
+    transform.max(save)
+}
+
+#[cfg(test)]
+mod tests;

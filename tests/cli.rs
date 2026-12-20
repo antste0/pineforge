@@ -22,6 +22,16 @@ fn run(args: &[&std::ffi::OsStr]) -> std::process::Output {
     out
 }
 
+// The shell expands globs before pineforge starts, which is what these runs check
+// The binary goes in as $0 so its path needs no quoting inside the script
+fn sh(dir: &Path, script: &str) -> std::process::Output {
+    Command::new("sh")
+        .args(["-c", script, env!("CARGO_BIN_EXE_pineforge")])
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
 fn gradient(alpha: bool) -> image::RgbaImage {
     image::RgbaImage::from_fn(20, 10, |x, y| {
         let a = if alpha { (x * 12) as u8 } else { 255 };
@@ -552,16 +562,7 @@ fn shell_glob_expands_to_several_inputs() {
         .unwrap();
 
     // pineforge never sees the pattern, the shell turns it into one argument per file
-    // The binary goes in as $0 so its path needs no quoting inside the script
-    let sh = |script: &str| {
-        Command::new("sh")
-            .args(["-c", script, env!("CARGO_BIN_EXE_pineforge")])
-            .current_dir(&dir)
-            .output()
-            .unwrap()
-    };
-
-    let res = sh(r#""$0" -i *.png -o out"#);
+    let res = sh(&dir, r#""$0" -i *.png -o out"#);
     assert!(
         res.status.success(),
         "{}",
@@ -573,7 +574,7 @@ fn shell_glob_expands_to_several_inputs() {
     assert!(!out.join("c_rosepine.jpg").exists());
 
     // sh passes a pattern without matches through as is, which must fail like any missing file
-    let res = sh(r#""$0" -i *.webp"#);
+    let res = sh(&dir, r#""$0" -i *.webp"#);
     assert!(!res.status.success());
     let stderr = String::from_utf8_lossy(&res.stderr);
     assert!(stderr.contains("*.webp"), "{stderr}");
@@ -583,17 +584,10 @@ fn shell_glob_expands_to_several_inputs() {
 fn shell_glob_rerun_skips_earlier_outputs() {
     let dir = temp_dir("shell_glob_rerun");
     gradient(false).save(dir.join("a.png")).unwrap();
-    let sh = |script: &str| {
-        Command::new("sh")
-            .args(["-c", script, env!("CARGO_BIN_EXE_pineforge")])
-            .current_dir(&dir)
-            .output()
-            .unwrap()
-    };
 
     // the second run's glob also matches a_rosepine.png written by the first one
     for _ in 0..2 {
-        let res = sh(r#""$0" -i *.png"#);
+        let res = sh(&dir, r#""$0" -i *.png"#);
         assert!(
             res.status.success(),
             "{}",
@@ -604,7 +598,7 @@ fn shell_glob_rerun_skips_earlier_outputs() {
     assert!(!dir.join("a_rosepine_rosepine.png").exists());
 
     // with nothing left to transform the run fails instead of succeeding without output
-    let res = sh(r#""$0" -i a_rosepine.png"#);
+    let res = sh(&dir, r#""$0" -i a_rosepine.png"#);
     assert!(!res.status.success());
     let stderr = String::from_utf8_lossy(&res.stderr);
     assert!(stderr.contains("nothing to transform"), "{stderr}");
