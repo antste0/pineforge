@@ -24,8 +24,9 @@ impl MemoryBudget {
     }
 
     // Half of what's available, the estimates are rough and other programs need memory too
+    // The process's own memory is taken off once here, the per image estimates leave it out
     pub fn from_available_memory() -> Self {
-        Self::new(available_memory() / 2)
+        Self::new((available_memory() / 2).saturating_sub(PROCESS_OVERHEAD))
     }
 
     // Blocks until the bytes fit
@@ -55,6 +56,9 @@ impl Drop for Permit<'_> {
         self.budget.freed.notify_all();
     }
 }
+
+// The binary, thread stacks and small buffers, measured at 4 to 10 MiB with a tiny image
+const PROCESS_OVERHEAD: u64 = 16 << 20;
 
 // Read from /proc/meminfo on Linux, elsewhere (or when it can't be read) a guess that fits most machines
 fn available_memory() -> u64 {

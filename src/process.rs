@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use image::{DynamicImage, ImageFormat, RgbaImage};
+use image::{ColorType, DynamicImage, ImageFormat, RgbImage, RgbaImage};
 use rayon::prelude::*;
 
 use crate::color::map_colors;
@@ -43,8 +43,13 @@ pub fn process_single_palette(
 ) -> Result<(), String> {
     // Checked before conversion, since RGBA8 always has an alpha channel
     let has_alpha = img.color().has_alpha();
-    // No copy when the input is already RGBA8
-    transform_and_save(img.into_rgba8(), has_alpha, method, palette, output)
+    let rgba = match img {
+        // Color JPEGs decode to RGB8, so the common case avoids a second buffer
+        DynamicImage::ImageRgb8(rgb) => rgb_to_rgba_in_place(rgb),
+        // No copy when the input is already RGBA8
+        other => other.into_rgba8(),
+    };
+    transform_and_save(rgba, has_alpha, method, palette, output)
 }
 
 pub fn process_all(
@@ -85,12 +90,39 @@ fn transform_and_save(
     if has_alpha && !is_jpeg(output) {
         img.save(output)
     } else {
-        // into_rgb8 frees the RGBA buffer before encoding starts
-        DynamicImage::ImageRgba8(img).into_rgb8().save(output)
+        rgba_to_rgb_in_place(img).save(output)
     }
     .map_err(|e| format!("failed to save {}: {e}", output.display()))?;
     println!("Saved to {}", output.display());
     Ok(())
+}
+
+// Growing the buffer reallocates in place for large images, so the peak is the RGBA size, not RGB plus RGBA
+fn rgb_to_rgba_in_place(img: RgbImage) -> RgbaImage {
+    let (w, h) = img.dimensions();
+    let mut buf = img.into_raw();
+    let n = buf.len() / 3;
+    buf.resize(n * 4, 255);
+    // Back to front, so every write lands past the pixels still to be read
+    for i in (0..n).rev() {
+        buf.copy_within(i * 3..i * 3 + 3, i * 4);
+        buf[i * 4 + 3] = 255;
+    }
+    RgbaImage::from_raw(w, h, buf).expect("buffer holds w * h RGBA pixels")
+}
+
+// Shrinking frees the tail, so the RGBA buffer is never copied whole before encoding
+fn rgba_to_rgb_in_place(img: RgbaImage) -> RgbImage {
+    let (w, h) = img.dimensions();
+    let mut buf = img.into_raw();
+    let n = buf.len() / 4;
+    // Front to back, so every write lands before the pixels still to be read
+    for i in 0..n {
+        buf.copy_within(i * 4..i * 4 + 3, i * 3);
+    }
+    buf.truncate(n * 3);
+    buf.shrink_to_fit();
+    RgbImage::from_raw(w, h, buf).expect("buffer holds w * h RGB pixels")
 }
 
 // JPEG can't store alpha, so it has to be dropped before saving
@@ -104,7 +136,7 @@ pub fn memory_needed(
     pixels: u64,
     palettes: u64,
     jobs: u64,
-    has_alpha: bool,
+    color: ColorType,
     method: Method,
     output: &Path,
 ) -> u64 {
@@ -119,8 +151,9 @@ pub fn memory_needed(
         };
     // Save phase, including the RGBA copy
     // PNG and WebP encoders buffer about 2.5x the raw output, JPEG streams
-    let save = match (is_jpeg(output), has_alpha) {
-        (true, _) => pixels * 7,
+    let save = match (is_jpeg(output), color.has_alpha()) {
+        // RGB is compacted inside the RGBA buffer
+        (true, _) => pixels * 4,
         (false, true) => pixels * 14,
         // RGBA is dropped before encoding, leaving RGB plus the encoder
         (false, false) => pixels * 11,
@@ -132,7 +165,15 @@ pub fn memory_needed(
         // The decoded original outlives every run
         decoded + runs
     } else {
-        // The decoded original is dropped right after conversion
-        (decoded + pixels * 4).max(runs)
+        // RGB8 grows into RGBA in place, other formats are dropped right after conversion
+        let load = if color == ColorType::Rgb8 {
+            pixels * 4
+        } else {
+            decoded + pixels * 4
+        };
+        load.max(runs)
     }
 }
+
+#[cfg(test)]
+mod tests;

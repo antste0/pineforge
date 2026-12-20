@@ -92,7 +92,7 @@ fn transform_single(args: &Args, input: &Path, budget: &MemoryBudget) -> Result<
         u64::from(w) * u64::from(h),
         palettes,
         args.jobs() as u64,
-        decoder.color_type().has_alpha(),
+        decoder.color_type(),
         args.method(),
         &target,
     ));
