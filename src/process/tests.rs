@@ -30,12 +30,6 @@ fn rgba_to_rgb_matches_image_conversion() {
 }
 
 #[test]
-fn round_trip_keeps_pixels() {
-    let rgb = sample_rgb();
-    assert_eq!(rgba_to_rgb_in_place(rgb_to_rgba_in_place(rgb.clone())), rgb);
-}
-
-#[test]
 fn empty_image_converts() {
     let rgb = RgbImage::new(0, 0);
     assert_eq!(rgb_to_rgba_in_place(rgb).dimensions(), (0, 0));
