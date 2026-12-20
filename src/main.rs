@@ -91,6 +91,7 @@ fn transform_single(args: &Args, input: &Path, budget: &MemoryBudget) -> Result<
         decoder.total_bytes(),
         u64::from(w) * u64::from(h),
         palettes,
+        args.jobs() as u64,
         decoder.color_type().has_alpha(),
         args.method(),
         &target,
@@ -101,7 +102,7 @@ fn transform_single(args: &Args, input: &Path, budget: &MemoryBudget) -> Result<
     println!("Processing {}", input.display());
 
     if args.all {
-        process::process_all(img, args.method(), &target)
+        process::process_all(img, args.method(), &target, args.jobs())
     } else {
         process::process_single_palette(img, args.method(), &args.palette.entries(), &target)
     }

@@ -47,16 +47,24 @@ pub fn process_single_palette(
     transform_and_save(img.into_rgba8(), has_alpha, method, palette, output)
 }
 
-pub fn process_all(img: DynamicImage, method: Method, output: &Path) -> Result<(), String> {
+pub fn process_all(
+    img: DynamicImage,
+    method: Method,
+    output: &Path,
+    jobs: usize,
+) -> Result<(), String> {
     let has_alpha = img.color().has_alpha();
-    // Each run clones the RGBA8 base, the original is dropped here
-    let base = img.into_rgba8();
     // Dithering is sequential within an image, so palettes run in parallel instead
     // They share the rayon pool, which --jobs also limits
+    // A thread waiting on pixel work can steal another palette, so the pool size alone doesn't cap how many run at once
+    // Batches of jobs palettes do, which is the bound memory_needed relies on
     // A started palette always finishes, an error only cancels those not yet started
-    Palette::ALL.par_iter().try_for_each(|&variant| {
-        let path = output.with_file_name(suffixed_name(output, Some(variant)));
-        transform_and_save(base.clone(), has_alpha, method, &variant.entries(), &path)
+    Palette::ALL.chunks(jobs).try_for_each(|batch| {
+        batch.par_iter().try_for_each(|&variant| {
+            let path = output.with_file_name(suffixed_name(output, Some(variant)));
+            // Converting per run keeps the original, usually smaller than RGBA8, as the shared copy
+            transform_and_save(img.to_rgba8(), has_alpha, method, &variant.entries(), &path)
+        })
     })
 }
 
@@ -95,6 +103,7 @@ pub fn memory_needed(
     decoded: u64,
     pixels: u64,
     palettes: u64,
+    jobs: u64,
     has_alpha: bool,
     method: Method,
     output: &Path,
@@ -117,9 +126,13 @@ pub fn memory_needed(
         (false, false) => pixels * 11,
     };
     // Method buffers are released before saving, so the phases don't overlap
-    let runs = palettes * transform.max(save);
-    // With several palettes the shared base outlives every run
-    let base = if palettes > 1 { pixels * 4 } else { 0 };
-    // The decoded original is dropped right after conversion
-    (decoded + pixels * 4).max(base + runs)
+    // process_all runs at most jobs palettes at once
+    let runs = palettes.min(jobs) * transform.max(save);
+    if palettes > 1 {
+        // The decoded original outlives every run
+        decoded + runs
+    } else {
+        // The decoded original is dropped right after conversion
+        (decoded + pixels * 4).max(runs)
+    }
 }
