@@ -111,8 +111,8 @@ pub fn memory_needed(
     // Transform phase: the RGBA copy plus the method's working buffers
     let transform = pixels * 4
         + match method {
-            // The error buffer, three f32 per pixel
-            Method::Quantize { dither: true } => pixels * 12,
+            // The error buffer holds only two rows
+            Method::Quantize { dither: true } => 0,
             // 50 MB is the worst case for map_unique_colors
             // With few distinct colors most of the table is never touched
             _ => 50 << 20,

@@ -6,14 +6,16 @@ use crate::palette::PaletteEntry;
 // Neighbors get pushed the opposite way, so a small area averages out to the original color
 pub fn dither(img: &mut image::RgbaImage, palette: &[PaletteEntry]) {
     let (w, h) = (img.width() as usize, img.height() as usize);
-    // Neighboring dots blend in the eye by real brightness, so the error is tracked in linear RGB
-    // Picking the nearest color still happens in the perceptual space
-    let mut buf: Vec<[f32; 3]> = img
-        .pixels()
-        .map(|p| [p.0[0], p.0[1], p.0[2]].map(srgb_to_linear))
-        .collect();
+    // Error only flows into the current and the next row, so two rows are enough instead of the whole image
+    let mut cur = vec![[0.0; 3]; w];
+    let mut next = vec![[0.0; 3]; w];
+    load_row(img, 0, &mut cur);
 
     for y in 0..h {
+        // Row y + 1 is still untouched, so it can be loaded before row y spreads into it
+        if y + 1 < h {
+            load_row(img, y + 1, &mut next);
+        }
         // Every other row goes right to left, otherwise the error always flows the same way and forms diagonal "worm" patterns
         let reversed = y % 2 == 1;
         // dx is flipped with the row direction, so "right" always means "next pixel in this row"
@@ -24,7 +26,7 @@ pub fn dither(img: &mut image::RgbaImage, palette: &[PaletteEntry]) {
 
             // The palette can't reach some colors (e.g. bright green), so for those pixels the error never shrinks and would keep piling up into blotches and streaks
             // Clamping keeps it within what a pixel can show
-            let wanted = buf[y * w + x].map(|c| c.clamp(0.0, 1.0));
+            let wanted = cur[x].map(|c| c.clamp(0.0, 1.0));
             let (rgb, _) = nearest_color(linear_to_oklab(wanted), palette);
 
             let pixel = img.get_pixel_mut(x as u32, y as u32);
@@ -38,11 +40,11 @@ pub fn dither(img: &mut image::RgbaImage, palette: &[PaletteEntry]) {
             // add a share of the error to the neighbor at (x + dx * dir, y + dy), skipping ones outside the image
             let mut spread = |dx: isize, dy: usize, factor: f32| {
                 let nx = x as isize + dx * dir;
-                let ny = y + dy;
-                if nx < 0 || nx >= w as isize || ny >= h {
+                if nx < 0 || nx >= w as isize || y + dy >= h {
                     return;
                 }
-                let n = &mut buf[ny * w + nx as usize];
+                let row = if dy == 0 { &mut cur } else { &mut next };
+                let n = &mut row[nx as usize];
                 for c in 0..3 {
                     n[c] += err[c] * factor;
                 }
@@ -52,6 +54,16 @@ pub fn dither(img: &mut image::RgbaImage, palette: &[PaletteEntry]) {
             spread(0, 1, 5.0 / 16.0); // below
             spread(1, 1, 1.0 / 16.0); // below, ahead
         }
+        std::mem::swap(&mut cur, &mut next);
+    }
+}
+
+// Neighboring dots blend in the eye by real brightness, so the error is tracked in linear RGB
+// Picking the nearest color still happens in the perceptual space
+fn load_row(img: &image::RgbaImage, y: usize, row: &mut [[f32; 3]]) {
+    for (x, value) in row.iter_mut().enumerate() {
+        let p = img.get_pixel(x as u32, y as u32).0;
+        *value = [p[0], p[1], p[2]].map(srgb_to_linear);
     }
 }
 
