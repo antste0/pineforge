@@ -45,52 +45,46 @@ const SOFT: Method = Method::Soft {
     },
 };
 
-fn needed(color: ColorType, palettes: u64, jobs: u64, method: Method, output: &str) -> u64 {
+fn needed(color: ColorType, all: bool, method: Method, output: &str) -> u64 {
     let decoded = PIXELS * u64::from(color.bytes_per_pixel());
-    memory_needed(
-        decoded,
-        PIXELS,
-        palettes,
-        jobs,
-        color,
-        method,
-        Path::new(output),
-    )
+    memory_needed(decoded, PIXELS, all, color, method, Path::new(output))
 }
 
 #[test]
 fn rgb8_to_jpeg_needs_one_rgba_buffer() {
     // Every phase works inside the same buffer, so nothing is added on top of it
-    assert_eq!(needed(ColorType::Rgb8, 1, 1, DITHER, "out.jpg"), PIXELS * 4);
+    assert_eq!(
+        needed(ColorType::Rgb8, false, DITHER, "out.jpg"),
+        PIXELS * 4
+    );
 }
 
 #[test]
 fn rgb8_loads_with_less_than_other_formats() {
     // With JPEG output the load is the peak, PNG output peaks while encoding regardless of the input format
-    let rgb8 = needed(ColorType::Rgb8, 1, 1, DITHER, "out.jpg");
-    assert!(rgb8 < needed(ColorType::Rgba8, 1, 1, DITHER, "out.jpg"));
-    assert!(rgb8 < needed(ColorType::Rgb16, 1, 1, DITHER, "out.jpg"));
+    let rgb8 = needed(ColorType::Rgb8, false, DITHER, "out.jpg");
+    assert!(rgb8 < needed(ColorType::Rgba8, false, DITHER, "out.jpg"));
+    assert!(rgb8 < needed(ColorType::Rgb16, false, DITHER, "out.jpg"));
 }
 
 #[test]
 fn keeping_alpha_needs_more_than_dropping_it() {
-    let kept = needed(ColorType::Rgba8, 1, 1, SOFT, "out.png");
-    assert!(needed(ColorType::Rgba8, 1, 1, SOFT, "out.jpg") < kept);
-    assert!(needed(ColorType::Rgb8, 1, 1, SOFT, "out.png") < kept);
+    let kept = needed(ColorType::Rgba8, false, SOFT, "out.png");
+    assert!(needed(ColorType::Rgba8, false, SOFT, "out.jpg") < kept);
+    assert!(needed(ColorType::Rgb8, false, SOFT, "out.png") < kept);
 }
 
 #[test]
-fn all_counts_only_palettes_running_at_once() {
-    let one = needed(ColorType::Rgb8, 3, 1, SOFT, "out.png");
-    let three = needed(ColorType::Rgb8, 3, 3, SOFT, "out.png");
-    assert!(one < three);
-    // More jobs than palettes can't run more palettes
-    assert_eq!(needed(ColorType::Rgb8, 3, 8, SOFT, "out.png"), three);
-}
-
-#[test]
-fn all_keeps_the_original_next_to_the_runs() {
-    let single = needed(ColorType::Rgb8, 1, 1, SOFT, "out.png");
-    let all = needed(ColorType::Rgb8, 3, 1, SOFT, "out.png");
+fn all_keeps_the_original_next_to_the_first_palette() {
+    let single = needed(ColorType::Rgb8, false, SOFT, "out.png");
+    let all = needed(ColorType::Rgb8, true, SOFT, "out.png");
     assert_eq!(all, single + PIXELS * 3);
+}
+
+#[test]
+fn further_palettes_need_less_than_the_first() {
+    // They share the original, so only the run itself is reserved
+    let path = Path::new("out.png");
+    let run = palette_memory(PIXELS, ColorType::Rgb8, SOFT, path);
+    assert!(run < needed(ColorType::Rgb8, true, SOFT, "out.png"));
 }

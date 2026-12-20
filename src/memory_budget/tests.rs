@@ -38,6 +38,23 @@ fn waits_until_bytes_fit() {
     assert!(done.load(Ordering::SeqCst));
 }
 
+#[test]
+fn try_acquire_takes_bytes_that_fit() {
+    let budget = MemoryBudget::new(100);
+    let _first = budget.acquire(60);
+    let second = budget.try_acquire(40);
+    assert!(second.is_some());
+    assert_eq!(budget.used(), 100);
+}
+
+#[test]
+fn try_acquire_refuses_without_waiting() {
+    let budget = MemoryBudget::new(100);
+    let _first = budget.acquire(60);
+    assert!(budget.try_acquire(41).is_none());
+    assert_eq!(budget.used(), 60);
+}
+
 fn cgroup_root(name: &str) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("pineforge_cgroup_{name}"));
     let _ = std::fs::remove_dir_all(&dir);

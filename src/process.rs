@@ -56,15 +56,15 @@ pub fn process_all(
     img: DynamicImage,
     method: Method,
     output: &Path,
-    jobs: usize,
+    in_flight: usize,
 ) -> Result<(), String> {
     let has_alpha = img.color().has_alpha();
     // Dithering is sequential within an image, so palettes run in parallel instead
     // They share the rayon pool, which --jobs also limits
     // A thread waiting on pixel work can steal another palette, so the pool size alone doesn't cap how many run at once
-    // Batches of jobs palettes do, which is the bound memory_needed relies on
+    // Batches of in_flight palettes do, which is the bound the memory permits rely on
     // A started palette always finishes, an error only cancels those not yet started
-    Palette::ALL.chunks(jobs).try_for_each(|batch| {
+    Palette::ALL.chunks(in_flight).try_for_each(|batch| {
         batch.par_iter().try_for_each(|&variant| {
             let path = output.with_file_name(suffixed_name(output, Some(variant)));
             // Converting per run keeps the original, usually smaller than RGBA8, as the shared copy
@@ -131,15 +131,32 @@ fn is_jpeg(path: &Path) -> bool {
 }
 
 // Upper bound on peak memory for one image, taken from the header before decoding
+// With --all it covers the original and one palette, each further palette in flight takes palette_memory
 pub fn memory_needed(
     decoded: u64,
     pixels: u64,
-    palettes: u64,
-    jobs: u64,
+    all: bool,
     color: ColorType,
     method: Method,
     output: &Path,
 ) -> u64 {
+    let run = palette_memory(pixels, color, method, output);
+    if all {
+        // The decoded original outlives every run
+        decoded + run
+    } else {
+        // RGB8 grows into RGBA in place, other formats are dropped right after conversion
+        let load = if color == ColorType::Rgb8 {
+            pixels * 4
+        } else {
+            decoded + pixels * 4
+        };
+        load.max(run)
+    }
+}
+
+// Peak of transforming and saving one palette
+pub fn palette_memory(pixels: u64, color: ColorType, method: Method, output: &Path) -> u64 {
     // Transform phase: the RGBA copy plus the method's working buffers
     let transform = pixels * 4
         + match method {
@@ -159,20 +176,7 @@ pub fn memory_needed(
         (false, false) => pixels * 11,
     };
     // Method buffers are released before saving, so the phases don't overlap
-    // process_all runs at most jobs palettes at once
-    let runs = palettes.min(jobs) * transform.max(save);
-    if palettes > 1 {
-        // The decoded original outlives every run
-        decoded + runs
-    } else {
-        // RGB8 grows into RGBA in place, other formats are dropped right after conversion
-        let load = if color == ColorType::Rgb8 {
-            pixels * 4
-        } else {
-            decoded + pixels * 4
-        };
-        load.max(runs)
-    }
+    transform.max(save)
 }
 
 #[cfg(test)]

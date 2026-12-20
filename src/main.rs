@@ -81,28 +81,34 @@ fn transform_single(args: &Args, input: &Path, budget: &MemoryBudget) -> Result<
 
     // the header alone gives the size, so memory is reserved before the pixels are loaded
     let (w, h) = decoder.dimensions();
-    let palettes = if args.all {
-        Palette::ALL.len() as u64
-    } else {
-        1
-    };
+    let pixels = u64::from(w) * u64::from(h);
+    let color = decoder.color_type();
     let target = args.target(input);
     let _permit = budget.acquire(process::memory_needed(
         decoder.total_bytes(),
-        u64::from(w) * u64::from(h),
-        palettes,
-        args.jobs() as u64,
-        decoder.color_type(),
+        pixels,
+        args.all,
+        color,
         args.method(),
         &target,
     ));
+    // The permit above covers one palette, further ones run alongside only while memory allows
+    // Waiting for them while holding a permit could deadlock two images, so they are only tried
+    let extra: Vec<_> = if args.all {
+        let run = process::palette_memory(pixels, color, args.method(), &target);
+        (1..Palette::ALL.len().min(args.jobs()))
+            .map_while(|_| budget.try_acquire(run))
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     let img = DynamicImage::from_decoder(decoder)
         .map_err(|e| format!("failed to decode {}: {e}", input.display()))?;
     println!("Processing {}", input.display());
 
     if args.all {
-        process::process_all(img, args.method(), &target, args.jobs())
+        process::process_all(img, args.method(), &target, 1 + extra.len())
     } else {
         process::process_single_palette(img, args.method(), &args.palette.entries(), &target)
     }

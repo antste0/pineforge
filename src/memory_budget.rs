@@ -45,6 +45,19 @@ impl MemoryBudget {
         }
     }
 
+    // Takes the bytes only if they fit right now, for work that can also run later under an existing permit
+    pub fn try_acquire(&self, bytes: u64) -> Option<Permit<'_>> {
+        let mut used = self.used.lock().unwrap();
+        if *used + bytes > self.limit {
+            return None;
+        }
+        *used += bytes;
+        Some(Permit {
+            budget: self,
+            bytes,
+        })
+    }
+
     #[cfg(test)]
     fn used(&self) -> u64 {
         *self.used.lock().unwrap()
