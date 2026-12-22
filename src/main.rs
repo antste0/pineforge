@@ -96,7 +96,7 @@ fn transform_single(args: &Args, input: &Path, budget: &MemoryBudget) -> Result<
     // Waiting for them while holding a permit could deadlock two images, so they are only tried
     let extra: Vec<_> = if args.all {
         let run = process::palette_memory(pixels, color, args.method(), &target);
-        (1..Palette::ALL.len().min(args.jobs()))
+        (1..Palette::all().len().min(args.jobs()))
             .map_while(|_| budget.try_acquire(run))
             .collect()
     } else {

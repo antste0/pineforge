@@ -1,4 +1,4 @@
-use clap::ValueEnum;
+use std::sync::LazyLock;
 
 use crate::color::rgb_to_oklab;
 
@@ -20,39 +20,51 @@ const DAWN: [u32; 15] = [
     0x286983, 0x56949f, 0x907aa9, 0xf4ede8, 0xdfdad9, 0xcecacd,
 ];
 
-#[derive(ValueEnum, Clone, Copy, Debug)]
-pub enum Palette {
-    /// Rose Pine (main)
-    R,
-    /// Rose Pine Moon
-    M,
-    /// Rose Pine Dawn
-    D,
+// Owns its data and has any number of colors, so a palette doesn't have to be known at compile time
+#[derive(Debug)]
+pub struct Palette {
+    // Value of --palette
+    pub name: String,
+    // Shown in --help
+    pub description: String,
+    // Tells the --all outputs apart, so it has to be unique
+    pub suffix: String,
+    // Must not be empty, there would be nothing to map to
+    pub colors: Vec<[u8; 3]>,
 }
 
-impl Palette {
-    pub const ALL: [Palette; 3] = [Palette::R, Palette::M, Palette::D];
+// Everything that lists palettes (--palette, --all, skipping earlier outputs) reads this, so a new one only has to be added here
+static PALETTES: LazyLock<Vec<Palette>> = LazyLock::new(|| {
+    vec![
+        Palette::new("r", "Rose Pine (main)", "main", &ROSE_PINE),
+        Palette::new("m", "Rose Pine Moon", "moon", &MOON),
+        Palette::new("d", "Rose Pine Dawn", "dawn", &DAWN),
+    ]
+});
 
-    pub fn suffix(self) -> &'static str {
-        match self {
-            Palette::R => "main",
-            Palette::M => "moon",
-            Palette::D => "dawn",
+impl Palette {
+    pub const DEFAULT: &str = "r";
+
+    fn new(name: &str, description: &str, suffix: &str, hexes: &[u32]) -> Self {
+        Self {
+            name: name.into(),
+            description: description.into(),
+            suffix: suffix.into(),
+            colors: hexes.iter().copied().map(hex_to_rgb).collect(),
         }
     }
 
-    pub fn colors(self) -> [[u8; 3]; 15] {
-        let hexes = match self {
-            Palette::R => ROSE_PINE,
-            Palette::M => MOON,
-            Palette::D => DAWN,
-        };
-        hexes.map(hex_to_rgb)
+    pub fn all() -> &'static [Palette] {
+        &PALETTES
+    }
+
+    pub fn find(name: &str) -> Option<&'static Palette> {
+        Self::all().iter().find(|p| p.name == name)
     }
 
     // Converted once up front instead of on every comparison
-    pub fn entries(self) -> [PaletteEntry; 15] {
-        self.colors().map(|c| (c, rgb_to_oklab(c)))
+    pub fn entries(&self) -> Vec<PaletteEntry> {
+        self.colors.iter().map(|&c| (c, rgb_to_oklab(c))).collect()
     }
 }
 
@@ -64,6 +76,12 @@ const fn hex_to_rgb(hex: u32) -> [u8; 3] {
     let b: u8 = (hex & 0xFF) as u8;
 
     [r, g, b]
+}
+
+// Shared by the tests of every module, a missing palette should fail them right away
+#[cfg(test)]
+pub fn builtin(name: &str) -> &'static Palette {
+    Palette::find(name).unwrap()
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 use super::*;
-use crate::palette::Palette;
+use crate::palette::builtin;
 
 fn approx(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-3
@@ -53,7 +53,7 @@ fn oklab_matches_reference_values() {
 
 #[test]
 fn nearest_color_of_palette_color_is_itself() {
-    let palette = Palette::R.entries();
+    let palette = builtin("r").entries();
     for &(rgb, lab) in &palette {
         assert_eq!(nearest_color(lab, &palette).0, rgb);
     }
@@ -61,7 +61,7 @@ fn nearest_color_of_palette_color_is_itself() {
 
 #[test]
 fn nearest_color_extremes() {
-    let palette = Palette::R.entries();
+    let palette = builtin("r").entries();
     assert_eq!(
         nearest_color(rgb_to_oklab([0, 0, 0]), &palette).0,
         [0x19, 0x17, 0x24]
@@ -74,7 +74,7 @@ fn nearest_color_extremes() {
 
 #[test]
 fn map_colors_uses_palette_and_keeps_alpha() {
-    let palette = Palette::R.entries();
+    let palette = builtin("r").entries();
     let mut img = image::RgbaImage::from_fn(16, 16, |x, y| {
         image::Rgba([(x * 16) as u8, (y * 16) as u8, 128, (x * y) as u8])
     });

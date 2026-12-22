@@ -1,6 +1,6 @@
 use super::*;
 use crate::color::map_colors;
-use crate::palette::Palette;
+use crate::palette::builtin;
 
 const FULL: Mix = Mix {
     strength: 1.0,
@@ -22,7 +22,7 @@ fn close(a: &image::RgbaImage, b: &image::RgbaImage) -> bool {
 
 #[test]
 fn zero_strength_keeps_the_image() {
-    let palette = Palette::R.entries();
+    let palette = builtin("r").entries();
     let mix = Mix {
         strength: 0.0,
         keep_lightness: false,
@@ -36,7 +36,7 @@ fn zero_strength_keeps_the_image() {
 
 #[test]
 fn keeps_alpha() {
-    let palette = Palette::M.entries();
+    let palette = builtin("m").entries();
     let original = gradient();
     let mut img = original.clone();
     soft_map(&mut img, &palette, 0.01, FULL);
@@ -49,7 +49,7 @@ fn keeps_alpha() {
 // With almost no softness only the nearest color has any weight left
 #[test]
 fn tiny_softness_matches_quantizing() {
-    let palette = Palette::R.entries();
+    let palette = builtin("r").entries();
     let mut soft = gradient();
     soft_map(&mut soft, &palette, 1e-6, FULL);
     let mut quantized = gradient();
@@ -59,7 +59,7 @@ fn tiny_softness_matches_quantizing() {
 
 #[test]
 fn soft_is_not_limited_to_the_palette() {
-    let palette = Palette::R.entries();
+    let palette = builtin("r").entries();
     let mut img = gradient();
     soft_map(&mut img, &palette, 0.01, FULL);
 
@@ -72,14 +72,14 @@ fn soft_is_not_limited_to_the_palette() {
 // Colors that are far from the whole palette must not turn into NaN
 #[test]
 fn soft_handles_colors_far_from_the_palette() {
-    let palette = Palette::D.entries();
+    let palette = builtin("d").entries();
     let lab = soft_target(rgb_to_oklab([0, 255, 0]), &palette, 1e-4);
     assert!(lab.iter().all(|c| c.is_finite()));
 }
 
 #[test]
 fn keep_lightness_keeps_lightness() {
-    let palette = Palette::R.entries();
+    let palette = builtin("r").entries();
     let mix = Mix {
         strength: 1.0,
         keep_lightness: true,
@@ -105,7 +105,7 @@ fn keep_lightness_keeps_lightness() {
 // Each pixel moves along the line toward its target, so a stronger mix lands further from the original
 #[test]
 fn stronger_mix_moves_further() {
-    let palette = Palette::R.entries();
+    let palette = builtin("r").entries();
     let original = gradient();
     let moved = |strength| {
         let mut img = original.clone();
@@ -129,7 +129,7 @@ fn stronger_mix_moves_further() {
 // With huge softness every palette color weighs the same, which is why the README warns about grayer results
 #[test]
 fn huge_softness_gives_the_palette_average() {
-    let palette = Palette::R.entries();
+    let palette = builtin("r").entries();
     let n = palette.len() as f32;
     let mean = palette
         .iter()

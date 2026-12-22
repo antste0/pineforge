@@ -103,7 +103,7 @@ fn processed(path: &Path) -> bool {
         return false;
     };
     std::iter::once(None)
-        .chain(Palette::ALL.map(Some))
+        .chain(Palette::all().iter().map(Some))
         .any(|v| stem.ends_with(&output_suffix(v)))
 }
 

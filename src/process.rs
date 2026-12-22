@@ -17,15 +17,15 @@ pub enum Method {
 
 // Single source of output names, input directories use it to skip earlier outputs
 // None marks a single palette run, whose name doesn't include the palette
-pub fn output_suffix(variant: Option<Palette>) -> String {
+pub fn output_suffix(variant: Option<&Palette>) -> String {
     match variant {
         None => "_rosepine".into(),
-        Some(p) => format!("_rosepine_{}", p.suffix()),
+        Some(p) => format!("_rosepine_{}", p.suffix),
     }
 }
 
 // Inserts the variant suffix before the extension
-pub fn suffixed_name(path: &Path, variant: Option<Palette>) -> String {
+pub fn suffixed_name(path: &Path, variant: Option<&Palette>) -> String {
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -64,8 +64,8 @@ pub fn process_all(
     // A thread waiting on pixel work can steal another palette, so the pool size alone doesn't cap how many run at once
     // Batches of in_flight palettes do, which is the bound the memory permits rely on
     // A started palette always finishes, an error only cancels those not yet started
-    Palette::ALL.chunks(in_flight).try_for_each(|batch| {
-        batch.par_iter().try_for_each(|&variant| {
+    Palette::all().chunks(in_flight).try_for_each(|batch| {
+        batch.par_iter().try_for_each(|variant| {
             let path = output.with_file_name(suffixed_name(output, Some(variant)));
             // Converting per run keeps the original, usually smaller than RGBA8, as the shared copy
             transform_and_save(img.to_rgba8(), has_alpha, method, &variant.entries(), &path)

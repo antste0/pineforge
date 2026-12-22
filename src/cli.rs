@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::num::NonZeroUsize;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
+use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{ArgAction, Parser};
 
 use crate::filter::Mix;
@@ -20,8 +21,8 @@ pub struct Args {
     pub output: Option<PathBuf>,
 
     /// Palette variant to map colors to
-    #[arg(short, long, value_enum, default_value_t = Palette::R)]
-    pub palette: Palette,
+    #[arg(short, long, default_value = Palette::DEFAULT, value_parser = palette_parser())]
+    pub palette: &'static Palette,
 
     /// Replace every pixel with a palette color instead of tinting the image toward the palette
     #[arg(long = "no-soft", action = ArgAction::SetFalse)]
@@ -33,7 +34,7 @@ pub struct Args {
     #[arg(long = "no-dither", action = ArgAction::SetFalse)]
     pub dither: bool,
 
-    /// Generate all 3 palette variants, named <name>_rosepine_<main|moon|dawn>.<ext>
+    /// Generate every palette variant, named <name>_rosepine_<main|moon|dawn>.<ext>
     #[arg(long, conflicts_with = "palette")]
     pub all: bool,
 
@@ -57,6 +58,15 @@ pub struct Args {
     // Without allow_negative_numbers -3 is taken for an unknown flag and the error doesn't mention --jobs
     #[arg(short, long, value_name = "n", value_parser = parse_jobs, allow_negative_numbers = true)]
     pub jobs: Option<NonZeroUsize>,
+}
+
+// Built from the palette list, so --help and the errors always name every palette
+fn palette_parser() -> impl TypedValueParser<Value = &'static Palette> {
+    let values = Palette::all()
+        .iter()
+        .map(|p| PossibleValue::new(p.name.as_str()).help(p.description.as_str()));
+    PossibleValuesParser::new(values)
+        .map(|name| Palette::find(&name).expect("only listed names are accepted"))
 }
 
 fn parse_strength(s: &str) -> Result<f32, String> {

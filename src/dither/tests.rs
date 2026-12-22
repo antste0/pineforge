@@ -1,5 +1,5 @@
 use super::*;
-use crate::palette::Palette;
+use crate::palette::builtin;
 
 fn in_palette(img: &image::RgbaImage, palette: &[PaletteEntry]) -> bool {
     img.pixels()
@@ -8,7 +8,7 @@ fn in_palette(img: &image::RgbaImage, palette: &[PaletteEntry]) -> bool {
 
 #[test]
 fn output_uses_palette_and_keeps_alpha() {
-    let palette = Palette::R.entries();
+    let palette = builtin("r").entries();
     let mut img = image::RgbaImage::from_fn(32, 32, |x, y| {
         image::Rgba([(x * 8) as u8, (y * 8) as u8, 200, ((x + y) * 4) as u8])
     });
@@ -24,8 +24,8 @@ fn output_uses_palette_and_keeps_alpha() {
 // A palette color has zero error, so nothing should spread to the neighbors
 #[test]
 fn palette_colors_are_unchanged() {
-    let palette = Palette::R.entries();
-    let colors = Palette::R.colors();
+    let palette = builtin("r").entries();
+    let colors = &builtin("r").colors;
     let mut img = image::RgbaImage::from_fn(15, 4, |x, _| {
         let [r, g, b] = colors[x as usize];
         image::Rgba([r, g, b, 255])
@@ -39,8 +39,8 @@ fn palette_colors_are_unchanged() {
 // Plain gray is outside what the bluish palette can reach, so the input is a 50/50 mix of base and text
 #[test]
 fn average_color_is_preserved() {
-    let palette = Palette::R.entries();
-    let colors = Palette::R.colors();
+    let palette = builtin("r").entries();
+    let colors = &builtin("r").colors;
     let wanted =
         [0, 1, 2].map(|c| (srgb_to_linear(colors[0][c]) + srgb_to_linear(colors[5][c])) / 2.0);
     // Closest 8-bit value to each mixed channel
@@ -72,7 +72,7 @@ fn average_color_is_preserved() {
 // Fully transparent pixels must not push their error onto visible ones
 #[test]
 fn transparent_pixels_do_not_spread_error() {
-    let palette = Palette::R.entries();
+    let palette = builtin("r").entries();
     let mut img = image::RgbaImage::from_pixel(2, 1, image::Rgba([0, 255, 0, 0]));
     img.put_pixel(1, 0, image::Rgba([0x19, 0x17, 0x24, 255]));
     dither(&mut img, &palette);

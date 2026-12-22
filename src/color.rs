@@ -79,7 +79,7 @@ pub fn color_distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
 }
 
-// Checks every palette color, with only 15 of them that's cheap enough
+// Checks every palette color, palettes are small enough for that to be cheap
 // Takes an already converted color so dithering can pass in values with error added
 pub fn nearest_color(lab: [f32; 3], palette: &[PaletteEntry]) -> PaletteEntry {
     *palette

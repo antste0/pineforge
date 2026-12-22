@@ -106,7 +106,7 @@ fn missing_directory_is_an_error() {
 #[test]
 fn recognises_every_output_name() {
     // built from the same function as the real outputs, so a new palette or naming change is covered without editing this test
-    for variant in std::iter::once(None).chain(Palette::ALL.map(Some)) {
+    for variant in std::iter::once(None).chain(Palette::all().iter().map(Some)) {
         let name = format!("photo{}.png", output_suffix(variant));
         assert!(processed(Path::new(&name)), "{name}");
     }
